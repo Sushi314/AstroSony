@@ -2,9 +2,9 @@
 
 ## Current Sony development build
 
-The current SDK-enabled builds completed on Windows with Qt 6.8.3 and the local Sony SDK 2.02.00. CTest passed **7/7 in Debug (12.52 s)** and **7/7 in Release (13.18 s)**. A separate simulator-only Release build passed **3/3 (1.61 s)**. These tests include simulator and GUI behavior, fake-SDK connection recovery, and hardware-independent Sony property and media handling. Fake-SDK tests do not access a physical camera or establish actual Sony device behavior. Qt 6.8.2, Linux and ARM64 have not been verified.
+The current SDK-enabled builds completed on Windows with Qt 6.8.3 and the local Sony SDK 2.02.00. CTest passed **7/7 in Debug (12.52 s)** and **7/7 in Release (12.84 s)**. A separate simulator-only Release build passed **3/3 (1.61 s)**. These tests include simulator and GUI behavior, fake-SDK connection recovery, and hardware-independent Sony property and media handling. Fake-SDK tests do not access a physical camera or establish actual Sony device behavior. Qt 6.8.2, Linux and ARM64 have not been verified.
 
-Release verification used `build-hardware/` because a previously running application locked the executable in `build/Release/`. `build-hardware/Release/AstroSony.exe` is the hardware-test executable, and the updated launcher prefers it. Physical verification of this output remains pending.
+Release verification initially used `build-hardware/` because a previously running application locked `build/Release/AstroSony.exe`. Once the earlier application closed, the normal `build/Release` executable was rebuilt as well. The launcher prefers the normal Release location and falls back to `build-hardware/Release`. Physical verification of this output remains pending.
 
 The current implementation adds application-managed rediscovery and reconnect to the previously selected USB identity, cancellation, callback-generation filtering and bounded status reporting. It reads camera-reported properties and writes only selectable values, with subsequent readback. Live view and capture run on the Sony worker. Images are transferred to a unique per-capture subdirectory, and a transferred JPEG is displayed. BULB capture is blocked and RAW-only files have no preview. None of these new physical-camera features has been tested on hardware yet. See [README](README.md) for the user-operated test procedure.
 
