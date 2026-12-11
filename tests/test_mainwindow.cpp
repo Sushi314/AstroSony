@@ -32,7 +32,7 @@ void MainWindowTest::initTestCase()
 
 void MainWindowTest::simulatedCameraWorkflow()
 {
-    MainWindow window;
+    MainWindow window(nullptr, false);
     window.show();
     QVERIFY(QTest::qWaitForWindowExposed(&window));
     window.activateWindow();
@@ -87,7 +87,7 @@ void MainWindowTest::simulatedCameraWorkflow()
     QCOMPARE(iso->currentText(), QStringLiteral("1600"));
     QVERIFY(iso->hasFocus());
 
-    duration->setValue(100);
+    duration->setValue(1);
     QTest::mouseClick(capture, Qt::LeftButton);
     QVERIFY(!capture->isEnabled());
     QVERIFY(!iso->isEnabled());
@@ -98,7 +98,7 @@ void MainWindowTest::simulatedCameraWorkflow()
     QVERIFY(!cancel->isEnabled());
     QVERIFY(iso->isEnabled());
 
-    duration->setValue(10000);
+    duration->setValue(10);
     QTest::mouseClick(capture, Qt::LeftButton);
     QVERIFY(cancel->isEnabled());
     QTest::mouseClick(cancel, Qt::LeftButton);

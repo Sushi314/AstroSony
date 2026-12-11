@@ -14,6 +14,8 @@ An offline, native Sony camera-control and astronomical acquisition application.
 
 ## Later acquisition capabilities
 
-Discover cameras and their supported properties; connect, reconnect and report status; control applicable exposure settings; live view; capture and transfer; timed bulb and cancellable sequences; frame types and safe file management; RAW preview, histogram, display-only stretching and practical focus assistance. Protect originals and avoid overwriting files. FITS conversion is optional and must preserve scientific sensor data and metadata without silent photographic adjustments.
+Discover cameras and their supported properties; connect and report actual status; control only camera-supported writable properties; provide live view and capture with original-file transfer. Use familiar ISO and aperture notation and photographic shutter fractions or seconds, with a separate seconds duration for BULB. Support manual exposure and focus and cameras without an electronically controlled lens. Sony SDK USB discovery and connection are implemented but await physical testing; physical settings, status, live view, capture and transfer remain planned.
+
+Later work may include safe bulb capture and cancellable sequences, frame types and safe file management, RAW preview, histogram, display-only stretching and practical focus assistance. Protect originals and avoid overwriting files. FITS conversion is optional and must preserve scientific sensor data and metadata without silent photographic adjustments.
 
 These are product requirements, not claims of implementation or physical verification. Stacking, calibration processing, photo editing, mount control, planetarium, guiding, observatory management, accounts and cloud features are excluded. Future INDI integration is outside initial scope.

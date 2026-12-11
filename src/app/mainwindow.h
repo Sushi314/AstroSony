@@ -23,7 +23,7 @@ class MainWindow final : public QMainWindow
 {
     Q_OBJECT
 public:
-    explicit MainWindow(QWidget *parent = nullptr);
+    explicit MainWindow(QWidget *parent = nullptr, bool enableSony = true);
 
 protected:
     void resizeEvent(QResizeEvent *event) override;
@@ -31,19 +31,31 @@ protected:
 
 private:
     void updateProperties(const QList<AstroSony::CameraProperty> &properties);
+    void discoverCameras();
+    void attachBackend(AstroSony::CameraBackend *backend, bool simulated);
+    void updateSelection();
     void displayImage();
     void log(const QString &message);
     void restoreWindow();
     void saveWindow();
 
     AstroSony::CameraBackend *camera_;
+    AstroSony::CameraBackend *simulator_;
+    AstroSony::CameraBackend *sony_;
     QFormLayout *propertiesLayout_;
     QComboBox *cameras_;
     QPushButton *connectionButton_;
+    QPushButton *refreshButton_;
     QPushButton *captureButton_;
     QPushButton *cancelButton_;
     QSpinBox *duration_;
+    QWidget *simulatorExposure_;
     QLabel *status_;
+    QLabel *backendLabel_;
+    QLabel *description_;
+    QLabel *note_;
+    QLabel *statusKind_;
+    QLabel *statusDetail_;
     QLabel *viewerTitle_;
     QLabel *viewer_;
     QLabel *progressText_;
@@ -55,6 +67,11 @@ private:
     QStringList propertySchema_;
     QPixmap image_;
     bool connected_ = false;
+    bool connectionPending_ = false;
+    bool sonyDiscoveryPending_ = false;
+    bool sonyBusy_ = false;
+    bool shutdownRequested_ = false;
+    bool shutdownFinished_ = false;
     bool capturing_ = false;
     QElapsedTimer captureTimer_;
     int captureDurationMs_ = 0;

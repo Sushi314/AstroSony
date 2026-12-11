@@ -1,7 +1,9 @@
 # Known issues and limitations
 
 - The local Sony package is Windows x64. Sony's API reference identifies checked Linux x64 and ARM environments, but Debian 13, Pi 5 and Astroberry are not among those listed. Matching Linux SDK binaries and actual target testing are still needed.
-- The Sony backend and physical camera functionality are not implemented or physically verified. Simulator results do not verify the A7 IV.
+- The Sony SDK backend implements Windows USB discovery and connection, but no physical Sony camera has been connected or tested. An application scan returned zero cameras. Simulator and fake-SDK results do not verify the A7 IV or real SDK callbacks.
+- Actual Sony camera properties, battery, property changes, live view, exposure and original-file transfer are not implemented. No physical capture or settings change has been attempted.
+- Sony shutdown waits for the SDK disconnection callback. Sony's documentation does not guarantee that callback after every asynchronous connection failure. If it never arrives, camera controls or shutdown may remain pending indefinitely. This behavior and recovery need physical testing; collect the diagnostic log if it occurs.
 - Simulated captures are synthetic in-memory PGM previews; they do not create files or represent RAW transfers.
 - Qt 6.8.2 compatibility has not been tested. The application requires a compatible MSVC runtime in addition to the deployed Qt runtime.
 - Real image decoding is not implemented.

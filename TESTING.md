@@ -1,5 +1,11 @@
 # Testing
 
+## Current Sony discovery milestone
+
+With Qt 6.8.3 and the locally supplied Sony Camera Remote SDK 2.02.00, Windows x64 Debug and Release builds completed and CTest passed **3/3 in each configuration**. A separate simulator-only Release build passed **2/2**. The SDK-enabled suite adds a fake-SDK test covering initialization and discovery failures, callback-confirmed connection, error handling and asynchronous shutdown ordering. The fake does not communicate with a camera or prove Sony's hardware callback behavior.
+
+The SDK-enabled Release application initialized the real SDK and completed a USB scan with **zero Sony cameras detected**. No physical connection, settings change or exposure was performed. The simulator was evaluated at 1920×1080 and 1366×768 with seconds-based duration and clearer dropdown indicators. Neither that visual review nor simulator behavior verifies physical operation. See [README](README.md) for the user-initiated A7 IV connection test and diagnostic log location.
+
 Configure with a compatible Qt 6 installation, build with CMake, and run `ctest --test-dir build -C Debug --output-on-failure` (adjust configuration for the chosen generator). Simulator tests are software tests, not evidence of physical camera compatibility. Inspect warnings, cancellation and object lifetime, and render the interface at practical desktop and laptop sizes. Record the exact environment and results in the changelog or test report.
 
 With Visual Studio 2022 x64 and Qt 6.8.3, the user reported successful Debug and Release builds, Qt runtime deployment, and CTest results of 2/2 passing in both configurations (0.90 s Debug, 0.65 s Release). After the latest layout adjustment, the agent independently rebuilt Debug in `build/` and built a fresh Release in `build-review/`, then ran CTest: 2/2 passed in Debug (0.81 s) and 2/2 in Release (0.65 s). The agent subsequently rebuilt Release in `build/` and its CTest run passed 2/2 (0.60 s).
