@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Began Sony SDK 2.02.00 Windows USB integration with optional local SDK configuration, worker-thread discovery and callback-confirmed connection/disconnection, and asynchronous SDK shutdown. Physical camera properties, battery, live view and capture remain unimplemented; no physical connection has yet been tested. The real SDK initialized and scanned with zero cameras detected.
+- Began Sony SDK 2.02.00 Windows USB integration with optional local SDK configuration, worker-thread discovery and callback-confirmed connection/disconnection, and asynchronous SDK shutdown. The user subsequently discovered and connected an A7 IV; an intentionally unplugged USB cable exposed failed automatic and manual reconnection. Physical camera properties, battery, live view and capture remain unimplemented.
 - SDK-enabled Debug and Release builds passed 3/3 CTest tests each, including a fake-SDK lifecycle test. A simulator-only Release build passed 2/2. The simulator interface was reviewed at 1920×1080 and 1366×768; simulated duration uses seconds and dropdown indicators are clearer. See [TESTING](TESTING.md).
 
 - Located Qt 6.8.3 MSVC x64 and configured CMake. The user reported successful Debug and Release builds, Qt deployment, and 2/2 passing CTest tests in both configurations. The agent independently reproduced both builds and test results after receiving build execution approval.

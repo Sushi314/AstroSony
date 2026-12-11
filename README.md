@@ -1,6 +1,6 @@
 # AstroSony
 
-AstroSony is an offline native camera-control and astronomical image acquisition application in early development. Its primary hardware target is the Sony A7 IV. The C++20 and Qt 6 Widgets application includes a clearly identified simulator and an optional Sony SDK backend for USB discovery and connection. Windows builds and software tests pass, but no physical Sony camera has yet been tested. Camera settings, battery, live view and capture are not yet implemented for Sony hardware. See [TESTING](TESTING.md) for the exact verification scope.
+AstroSony is an offline native camera-control and astronomical image acquisition application in early development. Its primary hardware target is the Sony A7 IV. The C++20 and Qt 6 Widgets application includes a clearly identified simulator and an optional Sony SDK backend for USB discovery and connection. The user successfully discovered and connected an A7 IV, then intentionally unplugged its USB cable to test recovery; automatic and subsequent manual reconnection failed. Camera settings, battery, live view and capture are not yet implemented for Sony hardware. See [TESTING](TESTING.md) for the exact verification scope.
 
 ## Build
 
@@ -28,7 +28,7 @@ ctest --test-dir build -C Release --output-on-failure
 
 An empty `ASTROSONY_SONY_SDK_ROOT` builds the simulator alone. The SDK-enabled build deploys its locally supplied runtime beside the executable; this does not establish permission to redistribute it. The SDK's documentation states that its Windows USB driver is required. Refer to the driver installation section of the SDK's `RemoteSampleApp_IM_v2.02.00.pdf`; installation has not been verified here.
 
-For the first user-initiated A7 IV test:
+For a user-initiated A7 IV connection test:
 
 1. Disconnect the camera from a smartphone, turn it on and connect its USB-C port to the PC with a data-capable USB cable. At the camera's USB mode prompt select **Remote Shooting (PC Remote)**. Sony also documents setting **Setup > USB > USB Connection Mode > Remote Shooting** as the default. See Sony's [USB connection mode guide](https://helpguide.sony.net/ilc/2110/v1/en/contents/TP1000616544.html) and [remote shooting guide](https://helpguide.sony.net/ilc/2110/v1/en/contents/TP1000656591.html).
 2. Double-click `Launch AstroSony.bat`. After the scan, use **Refresh** if needed. Select the detected Sony USB camera by model and choose **Connect**. A confirmed connection should show **Connected · Sony**; an error or absent camera is not a successful connection. The simulator remains a separate selection.
