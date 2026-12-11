@@ -1,6 +1,16 @@
 # Testing
 
-## Current Sony discovery milestone
+## Current Sony development build
+
+The current SDK-enabled builds completed on Windows with Qt 6.8.3 and the local Sony SDK 2.02.00. CTest passed **7/7 in Debug (12.52 s)** and **7/7 in Release (13.18 s)**. A separate simulator-only Release build passed **3/3 (1.61 s)**. These tests include simulator and GUI behavior, fake-SDK connection recovery, and hardware-independent Sony property and media handling. Fake-SDK tests do not access a physical camera or establish actual Sony device behavior. Qt 6.8.2, Linux and ARM64 have not been verified.
+
+Release verification used `build-hardware/` because a previously running application locked the executable in `build/Release/`. `build-hardware/Release/AstroSony.exe` is the hardware-test executable, and the updated launcher prefers it. Physical verification of this output remains pending.
+
+The current implementation adds application-managed rediscovery and reconnect to the previously selected USB identity, cancellation, callback-generation filtering and bounded status reporting. It reads camera-reported properties and writes only selectable values, with subsequent readback. Live view and capture run on the Sony worker. Images are transferred to a unique per-capture subdirectory, and a transferred JPEG is displayed. BULB capture is blocked and RAW-only files have no preview. None of these new physical-camera features has been tested on hardware yet. See [README](README.md) for the user-operated test procedure.
+
+An SDK connection or disconnect operation without its required terminal callback is reported as stalled. Sony's lifecycle requirements prevent the application from safely issuing another connection or releasing the affected resources while that SDK operation remains unresolved. A UI timeout is therefore not proof that the SDK has stopped.
+
+## Earlier verified milestones
 
 With Qt 6.8.3 and the locally supplied Sony Camera Remote SDK 2.02.00, Windows x64 Debug and Release builds completed and CTest passed **3/3 in each configuration**. A separate simulator-only Release build passed **2/2**. The SDK-enabled suite adds a fake-SDK test covering initialization and discovery failures, callback-confirmed connection, error handling and asynchronous shutdown ordering. The fake does not communicate with a camera or prove Sony's hardware callback behavior.
 
@@ -12,6 +22,6 @@ With Visual Studio 2022 x64 and Qt 6.8.3, the user reported successful Debug and
 
 The simulator test covers discovery and identification, connection and invalid state handling, property validation, asynchronous preview output, cancellation, disconnection, exposure bounds and overlapping captures. The GUI workflow test covers simulator connection, ISO interaction and focus, preview decoding, cancellation and disconnection, and requires a functioning Qt GUI platform. The actual Release application was connected to the simulator and displayed a synthetic capture through UI automation, and its rendered interface was reviewed at 1920×1080 and 1366×768. An initial minimum-size constraint and progress bar sizing were corrected; screenshots are in `build-review/ui-review/`. The launcher started the updated `build/Release` executable with Qt absent from PATH.
 
-Physical testing is a separate milestone. Before initiating camera captures, bulb exposures or configuration changes through automation, obtain the user's approval. The user can initiate normal operations in the UI. Record camera model, firmware, OS, SDK version, connection type, steps, observed results and relevant diagnostic logs; never infer a successful physical test from simulated behavior. Test safe disconnection and interrupted transfers only when the relevant recovery paths exist.
+Physical testing is a separate milestone. The user initiates camera settings changes and exposures in the UI; do not perform them autonomously. Record camera model, firmware, OS, SDK version, connection type, steps, observed results and relevant diagnostic logs; never infer a successful physical test from simulated behavior. Test disconnection with no exposure or transfer active first. An interrupted exposure or transfer must never be automatically retried or reported as completed without evidence.
 
 Linux, ARM64 and Astroberry require actual builds and hardware tests before their support can be claimed. Verify USB permissions and Sony's platform support in the matching SDK distribution.

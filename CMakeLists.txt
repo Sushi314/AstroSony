@@ -33,10 +33,13 @@ if(ASTROSONY_SONY_SDK_ROOT)
        NOT EXISTS "${_sony_runtime}/CrAdapter/libusb-1.0.dll")
         message(FATAL_ERROR "Sony SDK root must contain SimpleCli app/CRSDK and external/crsdk")
     endif()
-    target_sources(astrosony_core PRIVATE src/core/sonycamera.h src/core/sonycamera.cpp)
+    target_sources(astrosony_core PRIVATE src/core/sonycamera.h src/core/sonycamera.cpp
+        src/core/sonypropertyvalues.h src/core/sonypropertyvalues.cpp
+        src/core/sonymedia.h src/core/sonymedia.cpp
+        src/core/sonymediasession.h src/core/sonymediasession.cpp)
     target_include_directories(astrosony_core PRIVATE "${_sony_headers}")
     target_compile_definitions(astrosony_core PUBLIC ASTROSONY_HAS_SONY_SDK=1)
-    target_link_libraries(astrosony_core PRIVATE "${_sony_runtime}/Cr_Core.lib")
+    target_link_libraries(astrosony_core PUBLIC Qt6::Gui PRIVATE "${_sony_runtime}/Cr_Core.lib")
 endif()
 
 add_executable(AstroSony WIN32

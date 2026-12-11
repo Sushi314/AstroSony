@@ -1,6 +1,7 @@
 #pragma once
 
 #include "camerabackend.h"
+#include <QImage>
 
 class QThread;
 
@@ -12,7 +13,8 @@ class SonyWorker;
 class SonyCamera final : public CameraBackend {
     Q_OBJECT
 public:
-    explicit SonyCamera(QObject *parent = nullptr);
+    explicit SonyCamera(QObject *parent = nullptr, int retryMs = 3000,
+                        int connectionTimeoutMs = 15000, int disconnectTimeoutMs = 10000);
     ~SonyCamera() override;
 
     void discover() override;
@@ -21,6 +23,10 @@ public:
     void setProperty(const QString &id, const QString &value) override;
     void capture(int exposureMs) override;
     void cancelCapture() override;
+    void startLiveView();
+    void stopLiveView();
+    void acknowledgeLiveViewFrame();
+    void captureToDirectory(const QString &directory);
     // Begin asynchronous teardown before destroying this backend. Do not close
     // the application until shutdownFinished is emitted.
     void beginShutdown();
@@ -28,7 +34,17 @@ public:
 signals:
     // True until the SDK has confirmed a terminal result and cleanup.
     void operationBusyChanged(bool busy);
+    void reconnectionChanged(bool active);
+    void statusChanged(const QString &message);
+    void diagnosticMessage(const QString &message);
     void shutdownFinished();
+    // SDK did not deliver a required terminal callback. Resources remain alive
+    // until process exit; it is safe for the GUI to close without freeing them.
+    void shutdownDeferred();
+    void liveViewFrame(const QImage &image);
+    void capturedImage(const QImage &image, const QString &filename);
+    void fileTransferred(const QString &filename);
+    void captureStateChanged(bool pending, const QString &message);
 
 private:
     QThread *thread_;

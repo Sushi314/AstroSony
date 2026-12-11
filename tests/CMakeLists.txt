@@ -11,6 +11,17 @@ if(WIN32)
 endif()
 add_test(NAME simulatedcamera COMMAND test_simulatedcamera)
 
+add_executable(test_sonypropertyvalues test_sonypropertyvalues.cpp
+    ../src/core/sonypropertyvalues.cpp ../src/core/sonypropertyvalues.h)
+target_include_directories(test_sonypropertyvalues PRIVATE ../src)
+target_link_libraries(test_sonypropertyvalues PRIVATE Qt6::Core Qt6::Test)
+if(WIN32)
+    set_target_properties(test_sonypropertyvalues PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/sonypropertyvalues")
+    astrosony_deploy_qt(test_sonypropertyvalues)
+endif()
+add_test(NAME sonypropertyvalues COMMAND test_sonypropertyvalues)
+
 add_executable(test_mainwindow
     test_mainwindow.cpp
     ../src/app/mainwindow.cpp
@@ -29,7 +40,7 @@ add_test(NAME mainwindow COMMAND test_mainwindow)
 # Compile the real backend against the SDK declarations, but replace the SDK
 # binary with a test-only fake. This never accesses physical cameras.
 if(WIN32 AND ASTROSONY_SONY_SDK_ROOT)
-    add_library(fake_sony_sdk SHARED fake_sony_sdk.cpp)
+    add_library(fake_sony_sdk SHARED fake_sony_sdk.cpp fake_sony_properties.cpp)
     target_include_directories(fake_sony_sdk PRIVATE "${_sony_headers}")
     target_compile_definitions(fake_sony_sdk PRIVATE CR_SDK_EXPORTS UNICODE _UNICODE)
     set_target_properties(fake_sony_sdk PROPERTIES
@@ -39,11 +50,63 @@ if(WIN32 AND ASTROSONY_SONY_SDK_ROOT)
         test_sonycamera.cpp
         ../src/core/camerabackend.h
         ../src/core/sonycamera.h
-        ../src/core/sonycamera.cpp)
+        ../src/core/sonycamera.cpp
+        ../src/core/sonypropertyvalues.h ../src/core/sonypropertyvalues.cpp
+        ../src/core/sonymedia.h ../src/core/sonymedia.cpp
+        ../src/core/sonymediasession.h ../src/core/sonymediasession.cpp)
     target_include_directories(test_sonycamera PRIVATE ../src "${_sony_headers}")
-    target_link_libraries(test_sonycamera PRIVATE fake_sony_sdk Qt6::Core Qt6::Test)
+    target_link_libraries(test_sonycamera PRIVATE fake_sony_sdk Qt6::Core Qt6::Gui Qt6::Test)
     set_target_properties(test_sonycamera PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/sony")
     astrosony_deploy_qt(test_sonycamera)
     add_test(NAME sonycamera_fake COMMAND test_sonycamera)
+
+    add_executable(test_sonyproperties test_sonyproperties.cpp
+        ../src/core/camerabackend.h ../src/core/sonycamera.h ../src/core/sonycamera.cpp
+        ../src/core/sonypropertyvalues.h ../src/core/sonypropertyvalues.cpp
+        ../src/core/sonymedia.h ../src/core/sonymedia.cpp
+        ../src/core/sonymediasession.h ../src/core/sonymediasession.cpp)
+    target_include_directories(test_sonyproperties PRIVATE ../src "${_sony_headers}")
+    target_link_libraries(test_sonyproperties PRIVATE fake_sony_sdk Qt6::Gui Qt6::Test)
+    set_target_properties(test_sonyproperties PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/sonyproperties")
+    add_custom_command(TARGET test_sonyproperties POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:fake_sony_sdk>" "$<TARGET_FILE_DIR:test_sonyproperties>"
+        VERBATIM)
+    astrosony_deploy_qt(test_sonyproperties)
+    add_test(NAME sonyproperties_fake COMMAND test_sonyproperties)
+
+    # Exercise the window against the same fake SDK, never the real hardware.
+    add_executable(test_sonywindow
+        test_sonywindow.cpp
+        ../src/app/mainwindow.cpp ../src/app/mainwindow.h
+        ../src/core/camerabackend.h
+        ../src/core/simulatedcamera.cpp ../src/core/simulatedcamera.h
+        ../src/core/sonycamera.cpp ../src/core/sonycamera.h
+        ../src/core/sonypropertyvalues.cpp ../src/core/sonypropertyvalues.h
+        ../src/core/sonymedia.h ../src/core/sonymedia.cpp
+        ../src/core/sonymediasession.h ../src/core/sonymediasession.cpp)
+    target_include_directories(test_sonywindow PRIVATE ../src "${_sony_headers}")
+    target_compile_definitions(test_sonywindow PRIVATE ASTROSONY_HAS_SONY_SDK=1)
+    target_link_libraries(test_sonywindow PRIVATE fake_sony_sdk Qt6::Widgets Qt6::Test)
+    set_target_properties(test_sonywindow PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/sonywindow")
+    add_custom_command(TARGET test_sonywindow POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:fake_sony_sdk>" "$<TARGET_FILE_DIR:test_sonywindow>"
+        VERBATIM)
+    astrosony_deploy_qt(test_sonywindow)
+    add_test(NAME sonywindow_fake COMMAND test_sonywindow)
+
+    add_executable(test_sonymedia test_sonymedia.cpp
+        ../src/core/sonymedia.h ../src/core/sonymedia.cpp
+        ../src/core/sonymediasession.h ../src/core/sonymediasession.cpp)
+    target_include_directories(test_sonymedia PRIVATE ../src "${_sony_headers}")
+    target_link_libraries(test_sonymedia PRIVATE fake_sony_sdk Qt6::Gui Qt6::Test)
+    set_target_properties(test_sonymedia PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/sonymedia")
+    add_custom_command(TARGET test_sonymedia POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:fake_sony_sdk>" "$<TARGET_FILE_DIR:test_sonymedia>"
+        VERBATIM)
+    astrosony_deploy_qt(test_sonymedia)
+    add_test(NAME sonymedia_fake COMMAND test_sonymedia)
 endif()
