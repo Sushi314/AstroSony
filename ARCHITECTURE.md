@@ -1,0 +1,7 @@
+# Architecture
+
+AstroSony separates the camera backend and acquisition logic from Qt Widgets. The Qt Core backend contract represents discovery, connection, properties and capture operations; the initial implementation is a simulator. Its timer-driven capture produces an in-memory synthetic PGM preview, not a RAW file. The simulator exposes ISO choices, a read-only preview format and simulated battery state; cancellation and disconnection stop pending timers. A future Sony SDK backend must translate documented SDK callbacks and capability values into that contract, without embedding SDK types in the UI. It must explicitly handle asynchronous completion, ownership, disconnection and shutdown. No Sony backend is implemented yet.
+
+The application owns presentation, the main workspace and its styling. Camera operations and image decoding that may block belong off the GUI thread. Future components for capture sequencing, transfers, storage, preview decoding, configuration and diagnostics should remain separate as needed; do not add abstraction solely for anticipated features. Scientific originals must be kept intact, and preview transformations are display-only.
+
+The core is intended to be reusable by a future INDI driver, but no INDI integration is implemented. USB is the initial physical transport target; the interface should not prevent later Wi-Fi support. Windows x64, Debian x64 and Linux ARM64 are targets, not verified build or hardware support claims.

@@ -1,0 +1,3 @@
+add_executable(test_simulatedcamera test_simulatedcamera.cpp)
+target_link_libraries(test_simulatedcamera PRIVATE astrosony_core Qt6::Test)
+add_test(NAME simulatedcamera COMMAND test_simulatedcamera)
