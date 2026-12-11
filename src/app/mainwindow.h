@@ -5,6 +5,7 @@
 #include <QList>
 #include <QMap>
 #include <QPixmap>
+#include <QStringList>
 
 namespace AstroSony { class CameraBackend; struct CameraProperty; }
 class QComboBox;
@@ -50,6 +51,8 @@ private:
     QPlainTextEdit *logView_;
     QTimer *progressTimer_;
     QMap<QString, QComboBox *> propertyControls_;
+    QMap<QString, QLabel *> propertyValues_;
+    QStringList propertySchema_;
     QPixmap image_;
     bool connected_ = false;
     bool capturing_ = false;

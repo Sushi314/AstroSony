@@ -19,6 +19,7 @@
 #include <QResizeEvent>
 #include <QSaveFile>
 #include <QScrollArea>
+#include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStandardPaths>
 #include <QStatusBar>
@@ -56,7 +57,17 @@ MainWindow::MainWindow(QWidget *parent)
 {
     setWindowTitle(tr("AstroSony"));
     resize(1280, 800);
-    setMinimumSize(760, 500);
+    setMinimumSize(700, 400);
+    cameras_->setObjectName(QStringLiteral("cameraCombo"));
+    connectionButton_->setObjectName(QStringLiteral("connectionButton"));
+    captureButton_->setObjectName(QStringLiteral("captureButton"));
+    cancelButton_->setObjectName(QStringLiteral("cancelButton"));
+    duration_->setObjectName(QStringLiteral("durationSpinBox"));
+    status_->setProperty("testId", QStringLiteral("connectionStatus"));
+    viewer_->setProperty("testId", QStringLiteral("imageViewer"));
+    viewerTitle_->setProperty("testId", QStringLiteral("viewerTitle"));
+    progressText_->setProperty("testId", QStringLiteral("progressText"));
+    progress_->setObjectName(QStringLiteral("captureProgress"));
 
     auto *central = new QWidget;
     auto *root = new QVBoxLayout(central);
@@ -98,8 +109,8 @@ MainWindow::MainWindow(QWidget *parent)
     sidebar->setMinimumWidth(270);
     sidebar->setMaximumWidth(320);
     auto *side = new QVBoxLayout(sidebar);
-    side->setContentsMargins(20, 22, 20, 18);
-    side->setSpacing(14);
+    side->setContentsMargins(20, 18, 20, 16);
+    side->setSpacing(10);
     side->addWidget(label(tr("CAMERA"), "section"));
     auto *description = label(tr("Simulated camera controls"), "muted");
     side->addWidget(description);
@@ -127,6 +138,7 @@ MainWindow::MainWindow(QWidget *parent)
     progress_->setRange(0, 1000);
     progress_->setValue(0);
     progress_->setTextVisible(false);
+    progress_->setFixedHeight(4);
     side->addWidget(progressText_);
     side->addWidget(progress_);
     side->addStretch();
@@ -161,6 +173,9 @@ MainWindow::MainWindow(QWidget *parent)
     connect(camera_, &CameraBackend::connectionChanged, this, [this](bool connected) {
         connected_ = connected;
         status_->setText(connected ? tr("Connected · simulated") : tr("Disconnected"));
+        if (image_.isNull())
+            viewer_->setText(connected ? tr("Capture a simulated frame to preview it here")
+                                       : tr("Connect the simulated camera to begin"));
         connectionButton_->setText(connected ? tr("Disconnect") : tr("Connect"));
         cameras_->setEnabled(!connected);
         captureButton_->setEnabled(connected && !capturing_);
@@ -226,14 +241,38 @@ MainWindow::MainWindow(QWidget *parent)
 
 void MainWindow::updateProperties(const QList<CameraProperty> &properties)
 {
+    QStringList schema;
+    for (const auto &property : properties)
+        schema.append(property.id + QChar(0x1f) + property.label + QChar(0x1f)
+                      + (property.writable ? QLatin1String("w") : QLatin1String("r")));
+    if (schema == propertySchema_) {
+        for (const auto &property : properties) {
+            if (auto *control = propertyControls_.value(property.id, nullptr)) {
+                const QSignalBlocker blocker(control);
+                QStringList existing;
+                for (int i = 0; i < control->count(); ++i) existing.append(control->itemText(i));
+                if (existing != property.choices) {
+                    control->clear();
+                    control->addItems(property.choices);
+                }
+                control->setCurrentText(property.value);
+            } else if (auto *value = propertyValues_.value(property.id, nullptr)) {
+                value->setText(property.value);
+            }
+        }
+        return;
+    }
     while (auto *item = propertiesLayout_->takeAt(0)) {
         if (item->widget()) item->widget()->deleteLater();
         delete item;
     }
     propertyControls_.clear();
+    propertyValues_.clear();
+    propertySchema_ = schema;
     for (const auto &property : properties) {
         if (property.writable) {
             auto *control = new QComboBox;
+            control->setObjectName(QStringLiteral("property_") + property.id);
             control->addItems(property.choices);
             control->setCurrentText(property.value);
             control->setEnabled(!capturing_);
@@ -243,7 +282,9 @@ void MainWindow::updateProperties(const QList<CameraProperty> &properties)
                 camera_->setProperty(id, value);
             });
         } else {
-            propertiesLayout_->addRow(property.label, label(property.value, "muted"));
+            auto *value = label(property.value, "muted");
+            propertyValues_.insert(property.id, value);
+            propertiesLayout_->addRow(property.label, value);
         }
     }
 }

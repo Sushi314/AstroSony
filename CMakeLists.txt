@@ -24,6 +24,27 @@ add_executable(AstroSony WIN32
     src/app/style.h)
 target_link_libraries(AstroSony PRIVATE astrosony_core Qt6::Gui Qt6::Widgets)
 
+# Deploy the matching Qt runtime alongside each Windows executable so the
+# application and tests do not depend on a Qt installation being on PATH.
+if(WIN32)
+    get_filename_component(_qt_bin_dir "${Qt6Core_DIR}/../../../bin" ABSOLUTE)
+    find_program(ASTROSONY_WINDEPLOYQT windeployqt HINTS "${_qt_bin_dir}"
+                 NO_DEFAULT_PATH REQUIRED)
+    find_program(ASTROSONY_QTPATHS qtpaths HINTS "${_qt_bin_dir}"
+                 NO_DEFAULT_PATH REQUIRED)
+
+    function(astrosony_deploy_qt target)
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND "${ASTROSONY_WINDEPLOYQT}"
+                "$<IF:$<CONFIG:Debug>,--debug,--release>"
+                --no-translations --no-compiler-runtime
+                --qtpaths "${ASTROSONY_QTPATHS}" "$<TARGET_FILE:${target}>"
+            COMMENT "Deploying Qt runtime for ${target}"
+            VERBATIM)
+    endfunction()
+    astrosony_deploy_qt(AstroSony)
+endif()
+
 if(BUILD_TESTING)
     find_package(Qt6 6.2 REQUIRED COMPONENTS Test)
     add_subdirectory(tests)
