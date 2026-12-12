@@ -6,9 +6,8 @@
 #include <QMap>
 #include <QPixmap>
 #include <QStringList>
-#include "core/rawimageloader.h"
 
-namespace AstroSony { class CameraBackend; class CaptureSequence; class ImagePreview; class InspectionControls; class FocusWidget; class FocusProcessor; class FitsWriter; struct CameraProperty; }
+namespace AstroSony { class CameraBackend; class CaptureSequence; class ImagePreview; class InspectionControls; class FocusPeaking; struct CameraProperty; }
 class ImageViewer;
 class QComboBox;
 class QFormLayout;
@@ -84,19 +83,14 @@ private:
     AstroSony::CaptureSequence *sequence_;
     AstroSony::ImagePreview *imagePreview_;
     AstroSony::ImagePreview *historyPreview_;
-    AstroSony::RawImageLoader *rawLoader_;
-    AstroSony::FitsWriter *fitsWriter_;
     AstroSony::InspectionControls *inspection_;
-    AstroSony::FocusWidget *focusWidget_;
-    AstroSony::FocusProcessor *focusProcessor_;
-    AstroSony::RawFramePtr rawFrame_;
-    QPushButton *rawButton_;
-    QPushButton *fitsButton_;
-    QString displayedPath_;
-    QPoint selectedStar_;
-    bool focusTracking_ = false;
-    bool rawRenderPending_ = false;
-    QElapsedTimer focusUpdateTimer_;
+    AstroSony::FocusPeaking *focusPeaking_;
+    QComboBox *cameraFocusZoom_;
+    QLabel *cameraFocusZoomLabel_;
+    QPushButton *peakingButton_;
+    bool peakingEnabled_ = false;
+    bool cameraFocusZoomSelectable_ = false;
+    QString cameraFocusZoomConfirmed_;
     QElapsedTimer liveInspectionTimer_;
     QListWidget *historyList_;
     QStringList historyQueue_;

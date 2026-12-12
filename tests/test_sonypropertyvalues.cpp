@@ -22,7 +22,12 @@ void SonyPropertyValuesTest::shutterNotation()
     QCOMPARE(format(Kind::Shutter, (1U << 16) | 125), QStringLiteral("1/125"));
     QCOMPARE(format(Kind::Shutter, (10U << 16) | 600), QStringLiteral("1/60"));
     QCOMPARE(format(Kind::Shutter, (1U << 16) | 4), QStringLiteral("1/4"));
-    QCOMPARE(format(Kind::Shutter, (1U << 16) | 2), QStringLiteral("1/2"));
+    QCOMPARE(format(Kind::Shutter, (1U << 16) | 3), QStringLiteral("1/3"));
+    QCOMPARE(format(Kind::Shutter, (1U << 16) | 2), QStringLiteral("0.5 s"));
+    QCOMPARE(format(Kind::Shutter, (4U << 16) | 5), QStringLiteral("0.8 s"));
+    QCOMPARE(format(Kind::Shutter, (3U << 16) | 5), QStringLiteral("0.6 s"));
+    QCOMPARE(format(Kind::Shutter, (2U << 16) | 5), QStringLiteral("0.4 s"));
+    QCOMPARE(format(Kind::Shutter, (8U << 16) | 10), QStringLiteral("0.8 s"));
     QCOMPARE(format(Kind::Shutter, (13U << 16) | 10), QStringLiteral("1.3 s"));
     QCOMPARE(format(Kind::Shutter, (30U << 16) | 1), QStringLiteral("30 s"));
     QCOMPARE(format(Kind::Shutter, 0xffffffffU), QStringLiteral("Unavailable"));

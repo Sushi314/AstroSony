@@ -18,6 +18,7 @@ QLabel#simulation { color: #d0ac70; font-size: 11px; font-weight: 600; }
 QPushButton, QComboBox, QSpinBox { background: #1b1d21; border: 1px solid #30343a; border-radius: 2px; min-height: 26px; padding: 0 8px; selection-background-color: #416e99; }
 QPushButton:hover, QComboBox:hover, QSpinBox:hover { background: #25282d; border-color: #454b53; }
 QPushButton:pressed { background: #30353b; }
+QPushButton:checked { background: #29465e; border-color: #6195c9; color: #f0f4f8; }
 QPushButton:focus, QComboBox:focus, QSpinBox:focus { border: 1px solid #6195c9; }
 QPushButton:disabled, QComboBox:disabled, QSpinBox:disabled { color: #555961; background: #17181b; border-color: #24262a; }
 QPushButton#primary { background: #365d82; border-color: #4779a8; color: #f0f4f8; font-weight: 600; }

@@ -1,5 +1,6 @@
 #include "app/mainwindow.h"
 #include "core/camerabackend.h"
+#include "app/style.h"
 
 #include <QApplication>
 #include <QComboBox>
@@ -11,6 +12,8 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QSignalSpy>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QSpinBox>
 #include <QStandardPaths>
 #include <QtTest>
@@ -20,6 +23,7 @@ class MainWindowTest : public QObject {
 private slots:
     void initTestCase();
     void simulatedCameraWorkflow();
+    void responsiveSidebar();
 };
 
 void MainWindowTest::initTestCase()
@@ -28,6 +32,37 @@ void MainWindowTest::initTestCase()
     QStandardPaths::setTestModeEnabled(true);
     QApplication::setOrganizationName(QStringLiteral("AstroSonyTests"));
     QApplication::setApplicationName(QStringLiteral("MainWindowTest"));
+    qApp->setStyleSheet(QString::fromUtf8(applicationStyle));
+}
+
+void MainWindowTest::responsiveSidebar()
+{
+    MainWindow window(nullptr, false);
+    window.show();
+    auto *backend = window.findChild<AstroSony::CameraBackend *>();
+    auto *connection = window.findChild<QPushButton *>(QStringLiteral("connectionButton"));
+    auto *scroll = window.findChild<QScrollArea *>(QStringLiteral("sidebarScroll"));
+    auto *scale = window.findChild<QComboBox *>(QStringLiteral("imageScale"));
+    QVERIFY(backend); QVERIFY(connection); QVERIFY(scroll); QVERIFY(scale);
+    connection->click();
+    const QString veryLongValue = QStringLiteral("An exceptionally long camera supported setting value");
+    emit backend->propertiesChanged({{QStringLiteral("long"), QStringLiteral("Exposure mode"), veryLongValue,
+                                      {veryLongValue, QStringLiteral("Another long camera value")}, true}});
+    auto *control = window.findChild<QComboBox *>(QStringLiteral("property_long"));
+    QVERIFY(control);
+    QCOMPARE(scale->currentText(), QStringLiteral("100%"));
+    for (const QSize size : {QSize(640, 360), QSize(683, 384), QSize(700, 400), QSize(1024, 768), QSize(1366, 768), QSize(1920, 1080)}) {
+        window.resize(size);
+        QTest::qWait(80);
+        if (size.width() <= 700)
+            QVERIFY(qAbs(window.width() - size.width()) <= 1 && qAbs(window.height() - size.height()) <= 1);
+        QVERIFY2(scroll->widget()->width() <= scroll->viewport()->width(), "Sidebar is wider than its viewport");
+        QCOMPARE(scroll->horizontalScrollBar()->maximum(), 0);
+        const QPoint position = control->mapTo(scroll->widget(), QPoint(0, 0));
+        QVERIFY(position.x() >= 0);
+        QVERIFY(position.x() + control->width() <= scroll->widget()->width());
+    }
+    window.close();
 }
 
 void MainWindowTest::simulatedCameraWorkflow()

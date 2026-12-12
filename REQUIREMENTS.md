@@ -12,10 +12,10 @@ An offline, native Sony camera-control and astronomical acquisition application.
 - Robust lifetime, asynchronous operations and shutdown; informative errors without false success.
 - Configuration in portable JSON and persistent window/panel preferences when implemented.
 
-## Later acquisition capabilities
+## Acquisition capabilities
 
-Discover cameras and their supported properties; connect and report actual status; control only camera-supported writable properties; provide live view and capture with original-file transfer. Use familiar ISO and aperture notation and photographic shutter fractions or seconds, with a separate seconds duration for BULB. Support manual exposure and focus and cameras without an electronically controlled lens. Sony SDK USB discovery and connection are implemented but await physical testing; physical settings, status, live view, capture and transfer remain planned.
+Discover cameras and their supported properties; connect and report actual status; control only camera-supported writable properties; provide live view and capture with original-file transfer. Use familiar ISO and aperture notation and photographic shutter fractions or seconds, with a separate seconds duration for BULB. Support manual exposure and focus and cameras without an electronically controlled lens. The user reports successful A7 IV connection, property changes, original ARW transfer, sequences, reconnect and a 31-second externally timed BULB acquisition. See [TESTING](TESTING.md) for the verification boundaries.
 
-Later work may include safe bulb capture and cancellable sequences, frame types and safe file management, RAW preview, histogram, display-only stretching and practical focus assistance. Protect originals and avoid overwriting files. FITS conversion is optional and must preserve scientific sensor data and metadata without silent photographic adjustments.
+Provide cancellable sequences, frame types, safe file organization, embedded RAW previews, a displayed-image histogram and practical manual focus assistance. Protect originals and avoid overwriting files. Full sensor RAW processing, stretching, FITS conversion and numerical focus measurement are outside the current scope.
 
 These are product requirements, not claims of implementation or physical verification. Stacking, calibration processing, photo editing, mount control, planetarium, guiding, observatory management, accounts and cloud features are excluded. Future INDI integration is outside initial scope.

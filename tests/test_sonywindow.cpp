@@ -5,13 +5,24 @@
 #include "core/sonycamera.h"
 
 #include <QApplication>
+#include <QBuffer>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDir>
+#include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLabel>
 #include <QPushButton>
 #include <QPlainTextEdit>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <QScreen>
+#include <QSpinBox>
 #include <QStandardPaths>
 #include <QStyleFactory>
+#include <QTemporaryDir>
+#include <QTimer>
 #include <QToolButton>
 #include <QtTest>
 
@@ -20,13 +31,101 @@ extern "C" __declspec(dllimport) void FakeConnected();
 extern "C" __declspec(dllimport) void FakeDisconnectedCode(unsigned int);
 extern "C" __declspec(dllimport) void FakeSetCameraPresent(bool);
 extern "C" __declspec(dllimport) int FakeConnectCount();
+extern "C" __declspec(dllimport) void FakeMediaImage(const unsigned char *, int);
 
 class SonyWindowTest : public QObject {
     Q_OBJECT
 private slots:
     void cancelReconnection();
     void confirmedValueOutsideChoices();
+    void responsiveSidebar();
+    void livePeakingOverlay();
 };
+
+static bool hasRedPeaking(const QImage &image)
+{
+    for (int y = 0; y < image.height(); ++y) {
+        for (int x = 0; x < image.width(); ++x) {
+            const QColor color = image.pixelColor(x, y);
+            if (color.red() > 150 && color.red() > color.green() * 2 && color.red() > color.blue() * 2)
+                return true;
+        }
+    }
+    return false;
+}
+
+void SonyWindowTest::livePeakingOverlay()
+{
+    QStandardPaths::setTestModeEnabled(true);
+    QApplication::setOrganizationName(QStringLiteral("AstroSonyTests"));
+    QApplication::setApplicationName(QStringLiteral("PeakingWindowTest"));
+    FakeReset();
+    // The fake SDK serves this local JPEG; no camera or autofocus is involved.
+    QImage input(160, 120, QImage::Format_RGB32);
+    input.fill(Qt::black);
+    for (int y = 0; y < input.height(); ++y)
+        for (int x = 80; x < input.width(); ++x) input.setPixelColor(x, y, Qt::white);
+    QByteArray bytes;
+    QBuffer encoded(&bytes);
+    QVERIFY(encoded.open(QIODevice::WriteOnly));
+    QVERIFY(input.save(&encoded, "JPEG", 100));
+    encoded.close();
+    const QByteArray originalBytes = bytes;
+    const QImage decoded = QImage::fromData(bytes);
+    QVERIFY(!decoded.isNull());
+    FakeMediaImage(reinterpret_cast<const unsigned char *>(bytes.constData()), int(bytes.size()));
+    MainWindow window;
+    window.resize(1366, 768);
+    window.show();
+    auto *cameras = window.findChild<QComboBox *>(QStringLiteral("cameraCombo"));
+    auto *connection = window.findChild<QPushButton *>(QStringLiteral("connectionButton"));
+    auto *peaking = window.findChild<QPushButton *>(QStringLiteral("focusPeakingButton"));
+    auto *viewer = window.findChild<ImageViewer *>();
+    auto *sony = window.findChild<AstroSony::SonyCamera *>();
+    QVERIFY(cameras && connection && peaking && viewer && sony);
+    QPushButton *live = nullptr;
+    QPushButton *latest = nullptr;
+    for (auto *button : window.findChildren<QPushButton *>()) {
+        if (button->text() == QStringLiteral("Start live view")) live = button;
+        if (button->text() == QStringLiteral("Latest image")) latest = button;
+    }
+    QVERIFY(live && latest);
+    QTRY_COMPARE(cameras->count(), 2);
+    cameras->setCurrentIndex(1);
+    QTRY_VERIFY(connection->isEnabled());
+    connection->click();
+    QTRY_COMPARE(FakeConnectCount(), 1);
+    FakeConnected();
+    QTRY_COMPARE(connection->text(), QStringLiteral("Disconnect"));
+    QTRY_VERIFY(live->isEnabled());
+    live->click();
+    QVERIFY(peaking->isEnabled());
+    peaking->click();
+    QTRY_VERIFY_WITH_TIMEOUT(!viewer->pixmap().isNull(), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(hasRedPeaking(viewer->grab().toImage()), 5000);
+    QCOMPARE(viewer->pixmap().toImage().convertToFormat(QImage::Format_RGB32), decoded.convertToFormat(QImage::Format_RGB32));
+    QCOMPARE(bytes, originalBytes);
+    peaking->click();
+    QTRY_VERIFY_WITH_TIMEOUT(!hasRedPeaking(viewer->grab().toImage()), 5000);
+
+    // Switching to a captured preview clears the overlay, even for an image
+    // with exactly the same dimensions as the live frame.
+    peaking->click();
+    QTRY_VERIFY_WITH_TIMEOUT(hasRedPeaking(viewer->grab().toImage()), 5000);
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const QString photograph = temporary.filePath(QStringLiteral("capture.jpg"));
+    QVERIFY(input.save(photograph, "JPEG", 100));
+    emit sony->fileTransferred(photograph);
+    QTRY_VERIFY(latest->isEnabled());
+    latest->click();
+    QTRY_VERIFY_WITH_TIMEOUT(!hasRedPeaking(viewer->grab().toImage()), 5000);
+    QVERIFY(!peaking->isChecked());
+    QCOMPARE(bytes, originalBytes);
+    window.close();
+    QTimer::singleShot(100, [] { FakeDisconnectedCode(0); });
+    QTRY_VERIFY(!window.isVisible());
+}
 
 void SonyWindowTest::cancelReconnection()
 {
@@ -73,25 +172,30 @@ void SonyWindowTest::cancelReconnection()
             QTRY_VERIFY_WITH_TIMEOUT(!viewer->pixmap().isNull(), 10000);
         }
         for (auto *button : window.findChildren<QToolButton *>())
-            if (button->text() == QStringLiteral("Histogram / Stretch")) button->setChecked(true);
-        for (auto *button : window.findChildren<QPushButton *>())
-            if (button->text().startsWith(QStringLiteral("Focusing"))) button->setChecked(true);
-        window.resize(1920, 1080);
-        QTest::qWait(100);
-        QVERIFY(window.grab().save(QDir(reviewDirectory).filePath(QStringLiteral("sony-fake-1920x1080.png"))));
-        window.resize(1366, 768);
-        QTest::qWait(100);
-        QVERIFY(window.grab().save(QDir(reviewDirectory).filePath(QStringLiteral("sony-fake-1366x768.png"))));
-        if (!fixture.isEmpty() && AstroSony::RawImageLoader::available()) {
-            QPushButton *fullRaw = nullptr;
-            for (auto *button : window.findChildren<QPushButton *>())
-                if (button->text() == QStringLiteral("Full RAW")) fullRaw = button;
-            QVERIFY(fullRaw);
-            QVERIFY(fullRaw->isEnabled());
-            fullRaw->click();
-            auto *viewer = window.findChild<ImageViewer *>();
-            QTRY_VERIFY_WITH_TIMEOUT(viewer->pixmap().width() > 5000, 30000);
-            QVERIFY(window.grab().save(QDir(reviewDirectory).filePath(QStringLiteral("sony-fake-raw-1366x768.png"))));
+            if (button->text() == QStringLiteral("Histogram")) button->setChecked(true);
+        auto *crosshair = window.findChild<QPushButton *>(QStringLiteral("crosshairButton"));
+        QVERIFY(crosshair);
+        crosshair->setChecked(true);
+        const QString requestedSize = qEnvironmentVariable("ASTROSONY_UI_SCREENSHOT_SIZE");
+        if (!requestedSize.isEmpty()) {
+            const QStringList dimensions = requestedSize.split(QLatin1Char('x'));
+            QCOMPARE(dimensions.size(), 2);
+            bool widthOk = false, heightOk = false;
+            const int width = dimensions[0].toInt(&widthOk), height = dimensions[1].toInt(&heightOk);
+            QVERIFY(widthOk && heightOk && width > 0 && height > 0);
+            window.resize(width, height);
+            QTest::qWait(100);
+            QVERIFY(qAbs(window.width() - width) <= 1 && qAbs(window.height() - height) <= 1);
+            QVERIFY(window.grab().save(QDir(reviewDirectory).filePath(QStringLiteral("scaled-window.png"))));
+        }
+        if (qEnvironmentVariableIsEmpty("ASTROSONY_UI_SKIP_DESKTOP")) {
+            window.showFullScreen();
+            QTest::qWait(150);
+            QVERIFY(window.grab().save(QDir(reviewDirectory).filePath(QStringLiteral("sony-fake-desktop.png"))));
+            window.showNormal();
+            window.resize(1366, 768);
+            QTest::qWait(100);
+            QVERIFY(window.grab().save(QDir(reviewDirectory).filePath(QStringLiteral("sony-fake-1366x768.png"))));
         }
     }
     auto *sony = window.findChild<AstroSony::SonyCamera *>();
@@ -160,6 +264,106 @@ void SonyWindowTest::confirmedValueOutsideChoices()
     QVERIFY(!control->isEnabled());
     QCOMPARE(updates.size(), 3);
     window.close();
+}
+
+void SonyWindowTest::responsiveSidebar()
+{
+    QStandardPaths::setTestModeEnabled(true);
+    QApplication::setOrganizationName(QStringLiteral("AstroSonyTests"));
+    QApplication::setApplicationName(QStringLiteral("ResponsiveSidebarTest"));
+    QApplication::setStyle(QStyleFactory::create(QStringLiteral("Fusion")));
+    qApp->setStyleSheet(QString::fromUtf8(applicationStyle));
+
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const QString destination = temporary.path() + QStringLiteral("/Astronomy observations with long folder name")
+        + QStringLiteral("/Additional telescope and camera session folder")
+        + QStringLiteral("/Another descriptive destination for photographs");
+    QVERIFY(QDir().mkpath(destination));
+    const QString settingsDir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    QVERIFY(QDir().mkpath(settingsDir));
+    QFile settings(settingsDir + QStringLiteral("/settings.json"));
+    QVERIFY(settings.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    settings.write(QJsonDocument(QJsonObject{{QStringLiteral("saveDirectory"), destination}}).toJson());
+    settings.close();
+
+    FakeReset();
+    MainWindow window;
+    window.show();
+    auto *cameras = window.findChild<QComboBox *>(QStringLiteral("cameraCombo"));
+    auto *connection = window.findChild<QPushButton *>(QStringLiteral("connectionButton"));
+    auto *sony = window.findChild<AstroSony::SonyCamera *>();
+    auto *scroll = window.findChild<QScrollArea *>(QStringLiteral("sidebarScroll"));
+    auto *destinationLabel = window.findChild<QLabel *>(QStringLiteral("captureDestination"));
+    QVERIFY(cameras && connection && sony && scroll && destinationLabel);
+    QTRY_COMPARE(cameras->count(), 2);
+    QPushButton *refresh = nullptr;
+    for (auto *button : window.findChildren<QPushButton *>())
+        if (button->text() == QStringLiteral("Refresh")) refresh = button;
+    QVERIFY(refresh);
+    cameras->setCurrentIndex(1);
+    QTRY_VERIFY(connection->isEnabled());
+    connection->click();
+    QTRY_COMPARE(FakeConnectCount(), 1);
+    FakeConnected();
+    QTRY_COMPARE(connection->text(), QStringLiteral("Disconnect"));
+
+    const QList<AstroSony::CameraProperty> properties{
+        {QStringLiteral("shutter"), QStringLiteral("Shutter"), QStringLiteral("1/125"), {QStringLiteral("1/125")}, true},
+        {QStringLiteral("iso"), QStringLiteral("ISO"), QStringLiteral("3200"), {QStringLiteral("3200")}, true},
+        {QStringLiteral("focusMagnification"), QStringLiteral("Camera focus zoom"), QStringLiteral("Off"),
+         {QStringLiteral("Off"), QStringLiteral("5.5x")}, true}};
+    emit sony->propertiesChanged(properties);
+    auto *cameraZoom = window.findChild<QComboBox *>(QStringLiteral("cameraFocusZoom"));
+    auto *shutter = window.findChild<QComboBox *>(QStringLiteral("property_shutter"));
+    auto *imageScale = window.findChild<QComboBox *>(QStringLiteral("imageScale"));
+    auto *crosshair = window.findChild<QPushButton *>(QStringLiteral("crosshairButton"));
+    QVERIFY(cameraZoom && shutter && imageScale && crosshair);
+    QVERIFY(cameraZoom->parentWidget() != shutter->parentWidget());
+    QVERIFY(!window.findChild<QComboBox *>(QStringLiteral("property_focusMagnification")));
+
+    for (const QSize size : {QSize(1366, 768), QSize(1024, 600), QSize(900, 600), QSize(683, 384), QSize(640, 360)}) {
+        const QSize available = window.screen()->availableGeometry().size();
+        if (size.width() > available.width() || size.height() > available.height() - 40) continue;
+        window.resize(size);
+        QTest::qWait(30);
+        emit sony->propertiesChanged(properties);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        auto *iso = window.findChild<QComboBox *>(QStringLiteral("property_iso"));
+        QVERIFY(iso);
+        QVERIFY(qAbs(window.width() - size.width()) <= 1 && qAbs(window.height() - size.height()) <= 1);
+        QVERIFY2(cameras->width() >= 125, "The camera selector has collapsed");
+        QVERIFY2(imageScale->width() >= 82, "The image-scale selector has collapsed");
+        QVERIFY2(iso->width() >= 50, "The ISO selector has collapsed");
+        const QRect scaleRect(imageScale->mapTo(&window, QPoint()), imageScale->size());
+        const QRect crosshairRect(crosshair->mapTo(&window, QPoint()), crosshair->size());
+        QVERIFY2(!scaleRect.intersects(crosshairRect), qPrintable(QStringLiteral("Image scale %1,%2 %3x%4 overlaps Crosshair %5,%6 %7x%8 at window %9x%10")
+            .arg(scaleRect.x()).arg(scaleRect.y()).arg(scaleRect.width()).arg(scaleRect.height())
+            .arg(crosshairRect.x()).arg(crosshairRect.y()).arg(crosshairRect.width()).arg(crosshairRect.height())
+            .arg(size.width()).arg(size.height())));
+        const QRect cameraRect(cameras->mapTo(&window, QPoint()), cameras->size());
+        const QRect refreshRect(refresh->mapTo(&window, QPoint()), refresh->size());
+        QVERIFY2(!cameraRect.intersects(refreshRect), "Camera selector overlaps Refresh");
+        QWidget *sidebar = scroll->widget();
+        QVERIFY(sidebar);
+        QCOMPARE(scroll->horizontalScrollBar()->maximum(), 0);
+        QVERIFY(sidebar->width() <= scroll->viewport()->width());
+        QCOMPARE(destinationLabel->toolTip(), QDir::toNativeSeparators(destination));
+        QVERIFY(destinationLabel->text().contains(QChar(0x2026)));
+        QVERIFY(destinationLabel->fontMetrics().horizontalAdvance(destinationLabel->text()) <= destinationLabel->contentsRect().width());
+        for (QWidget *child : sidebar->findChildren<QWidget *>()) {
+            if (!child->isVisibleTo(sidebar)) continue;
+            if (!qobject_cast<QLabel *>(child) && !qobject_cast<QAbstractButton *>(child)
+                && !qobject_cast<QComboBox *>(child) && !qobject_cast<QSpinBox *>(child)) continue;
+            const int left = child->mapTo(sidebar, QPoint(0, 0)).x();
+            const int right = left + child->width();
+            QVERIFY2(left >= 0 && right <= sidebar->width(), qPrintable(child->objectName() + QStringLiteral(" extends beyond the sidebar")));
+        }
+    }
+    window.close();
+    // The fake SDK requires the test to deliver its terminal callback.
+    QTimer::singleShot(100, [] { FakeDisconnectedCode(0); });
+    QTRY_VERIFY(!window.isVisible());
 }
 
 QTEST_MAIN(SonyWindowTest)

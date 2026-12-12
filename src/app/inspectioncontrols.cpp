@@ -1,45 +1,53 @@
 #include "inspectioncontrols.h"
 
-#include <QCheckBox>
 #include <QComboBox>
-#include <QDoubleSpinBox>
-#include <QHBoxLayout>
 #include <QLabel>
 #include <QPainter>
-#include <QPushButton>
-#include <QSignalBlocker>
 #include <QThread>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <algorithm>
+#include <array>
 #include <cmath>
-#include <utility>
 
 namespace AstroSony {
+class HistogramCombo final : public QComboBox {
+public:
+    using QComboBox::QComboBox;
+protected:
+    void paintEvent(QPaintEvent *event) override {
+        QComboBox::paintEvent(event);
+        QPainter painter(this);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(198, 203, 209));
+        const QPointF center(width() - 12.0, height() / 2.0);
+        painter.drawPolygon(QPolygonF{center + QPointF(-4, -2), center + QPointF(4, -2), center + QPointF(0, 2)});
+    }
+};
+using Bins = std::array<quint64, 256>;
+struct Histogram { Bins red{}, green{}, blue{}, luminance{}; };
+
 class HistogramPlot final : public QWidget {
 public:
-    explicit HistogramPlot(QWidget *parent = nullptr) : QWidget(parent) { setMinimumHeight(66); setMaximumHeight(85); }
-    void setData(const ImageHistogram &histogram) { histogram_ = histogram; update(); }
+    explicit HistogramPlot(QWidget *parent = nullptr) : QWidget(parent) { setFixedHeight(72); }
+    void setData(const Histogram &histogram) { histogram_ = histogram; update(); }
     void setRgb(bool rgb) { rgb_ = rgb; update(); }
 protected:
-    void paintEvent(QPaintEvent *) override
-    {
+    void paintEvent(QPaintEvent *) override {
         QPainter painter(this);
         painter.fillRect(rect(), QColor(15, 17, 20));
-        if (!histogram_.samples) return;
-        quint64 maximum = 1;
-        const auto scan = [&](const auto &bins) { for (auto n : bins) maximum = std::max(maximum, n); };
+        quint64 maximum = 0;
+        const auto scan = [&](const Bins &bins) { for (const auto n : bins) maximum = std::max(maximum, n); };
         if (rgb_) { scan(histogram_.red); scan(histogram_.green); scan(histogram_.blue); }
         else scan(histogram_.luminance);
-        const double denom = std::log1p(double(maximum));
-        const auto draw = [&](const auto &bins, QColor color) {
+        if (!maximum) return;
+        const auto denom = std::log1p(double(maximum));
+        const auto draw = [&](const Bins &bins, const QColor &color) {
             QPolygonF line;
             line.reserve(256);
-            for (int i = 0; i < 256; ++i) {
-                const auto x = i * (width() - 1.0) / 255.0;
-                const auto y = (height() - 1.0) * (1.0 - std::log1p(double(bins[i])) / denom);
-                line << QPointF(x, y);
-            }
+            for (int i = 0; i < 256; ++i)
+                line << QPointF(i * (width() - 1.0) / 255.0,
+                                (height() - 1.0) * (1.0 - std::log1p(double(bins[i])) / denom));
             painter.setPen(QPen(color, 1));
             painter.drawPolyline(line);
         };
@@ -50,212 +58,89 @@ protected:
         } else draw(histogram_.luminance, QColor(209, 215, 223));
     }
 private:
-    ImageHistogram histogram_;
+    Histogram histogram_;
     bool rgb_ = false;
 };
 
-class InspectionWorker final : public QThread {
+class HistogramWorker final : public QThread {
 public:
-    QImage input, output;
-    RawFramePtr raw;
-    DisplayStretch stretch;
-    ImageHistogram histogram;
-    bool enabled = false;
-    void run() override
-    {
-        if (raw) {
-            histogram = rawHistogram(*raw);
-            output = stretchRaw(*raw, enabled ? stretch : DisplayStretch{});
-        } else {
-            histogram = imageHistogram(input);
-            output = enabled ? stretchImage(input, stretch) : input;
+    QImage input;
+    Histogram histogram;
+    void run() override {
+        histogram = {};
+        if (input.isNull()) return;
+        const QImage rgb = input.convertToFormat(QImage::Format_RGB32);
+        // Two-dimensional sampling avoids scanning a large preview for each frame.
+        const int step = std::max(1, int(std::sqrt(double(rgb.width()) * rgb.height() / 250000.0)));
+        for (int y = 0; y < rgb.height(); y += step) {
+            const auto *row = reinterpret_cast<const QRgb *>(rgb.constScanLine(y));
+            for (int x = 0; x < rgb.width(); x += step) {
+                const QRgb pixel = row[x];
+                ++histogram.red[qRed(pixel)];
+                ++histogram.green[qGreen(pixel)];
+                ++histogram.blue[qBlue(pixel)];
+                ++histogram.luminance[qGray(pixel)];
+            }
         }
     }
 };
 
-InspectionControls::InspectionControls(QWidget *parent) : QWidget(parent), worker_(new InspectionWorker)
+InspectionControls::InspectionControls(QWidget *parent) : QWidget(parent), worker_(new HistogramWorker)
 {
     auto *outer = new QVBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
     outer->setSpacing(4);
     toggle_ = new QToolButton(this);
-    toggle_->setText(tr("Histogram / Stretch"));
+    toggle_->setText(tr("Histogram"));
     toggle_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     toggle_->setArrowType(Qt::RightArrow);
     toggle_->setCheckable(true);
     outer->addWidget(toggle_);
     body_ = new QWidget(this);
-    auto *bodyLayout = new QVBoxLayout(body_);
-    bodyLayout->setContentsMargins(0, 0, 0, 0);
-    bodyLayout->setSpacing(4);
-    source_ = new QLabel(tr("No image"), body_);
-    source_->setWordWrap(true);
-    bodyLayout->addWidget(source_);
+    auto *layout = new QVBoxLayout(body_);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(4);
+    source_ = new QLabel(tr("Displayed image"), body_);
+    layout->addWidget(source_);
     plot_ = new HistogramPlot(body_);
-    bodyLayout->addWidget(plot_);
-    auto *histogramRow = new QHBoxLayout;
-    channels_ = new QComboBox(body_);
+    layout->addWidget(plot_);
+    channels_ = new HistogramCombo(body_);
+    channels_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     channels_->addItems({tr("Luminance"), tr("RGB")});
-    histogramRow->addWidget(channels_);
-    clipping_ = new QLabel(body_);
-    clipping_->setWordWrap(true);
-    histogramRow->addWidget(clipping_, 1);
-    bodyLayout->addLayout(histogramRow);
-    enabled_ = new QCheckBox(tr("Display stretch"), body_);
-    bodyLayout->addWidget(enabled_);
-    auto *values = new QHBoxLayout;
-    const auto addValue = [&](const QString &text, double initial, double minimum, double maximum) {
-        auto *column = new QVBoxLayout;
-        column->setSpacing(2);
-        column->addWidget(new QLabel(text, body_));
-        auto *spin = new QDoubleSpinBox(body_);
-        spin->setDecimals(3);
-        spin->setSingleStep(0.01);
-        spin->setRange(minimum, maximum);
-        spin->setValue(initial);
-        column->addWidget(spin);
-        values->addLayout(column);
-        return spin;
-    };
-    black_ = addValue(tr("Black"), 0, 0, 0.999);
-    white_ = addValue(tr("White"), 1, 0.001, 1);
-    midtone_ = addValue(tr("Midtone"), 0.5, 0.001, 0.999);
-    bodyLayout->addLayout(values);
-    auto *buttons = new QHBoxLayout;
-    automatic_ = new QPushButton(tr("Auto"), body_);
-    automatic_->setEnabled(false);
-    auto *reset = new QPushButton(tr("Reset"), body_);
-    buttons->addWidget(automatic_);
-    buttons->addWidget(reset);
-    bodyLayout->addLayout(buttons);
+    layout->addWidget(channels_);
     outer->addWidget(body_);
     body_->hide();
     connect(toggle_, &QToolButton::toggled, this, [this](bool open) {
         body_->setVisible(open);
         toggle_->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
     });
-    connect(channels_, &QComboBox::currentIndexChanged, this, [this](int i) { plot_->setRgb(i == 1); });
-    connect(enabled_, &QCheckBox::toggled, this, [this] { requestUpdate(); });
-    for (auto *spin : {black_, white_, midtone_})
-        connect(spin, &QDoubleSpinBox::valueChanged, this, [this] { updateParameters(); });
-    connect(automatic_, &QPushButton::clicked, this, [this] {
-        applyParameters(automaticStretch(histogram_));
-        enabled_->setChecked(true);
-        requestUpdate();
-    });
-    connect(reset, &QPushButton::clicked, this, [this] {
-        applyParameters({});
-        enabled_->setChecked(false);
-        requestUpdate();
-    });
+    connect(channels_, &QComboBox::currentIndexChanged, this, [this](int index) { plot_->setRgb(index == 1); });
     connect(worker_, &QThread::finished, this, &InspectionControls::finished);
 }
 
-InspectionControls::~InspectionControls()
-{
-    worker_->wait();
-    delete worker_;
-}
-
-void InspectionControls::cancel()
-{
-    ++revision_;
-    dirty_ = false;
-    image_ = {};
-    raw_.clear();
-    histogram_ = {};
-    description_.clear();
-    source_->setText(tr("No image"));
-    plot_->setData(histogram_);
-    clipping_->clear();
-    automatic_->setEnabled(false);
-}
-
-bool InspectionControls::stretchEnabled() const
-{
-    return enabled_->isChecked();
-}
-
-void InspectionControls::setImage(const QImage &image, const QString &sourceDescription)
+InspectionControls::~InspectionControls() { worker_->wait(); delete worker_; }
+void InspectionControls::cancel() { ++revision_; dirty_ = false; image_ = {}; plot_->setData({}); source_->setText(tr("Displayed image")); }
+void InspectionControls::setImage(const QImage &image, const QString &description)
 {
     image_ = image;
-    raw_.clear();
-    histogram_ = {};
-    plot_->setData(histogram_);
-    clipping_->setText(tr("Calculating…"));
-    automatic_->setEnabled(false);
-    description_ = sourceDescription;
-    source_->setText(sourceDescription);
-    channels_->setItemText(0, tr("Luminance"));
-    channels_->setEnabled(true);
-    requestUpdate();
-}
-
-void InspectionControls::setRawImage(RawFramePtr frame)
-{
-    image_ = {};
-    raw_ = std::move(frame);
-    histogram_ = {};
-    plot_->setData(histogram_);
-    clipping_->setText(tr("Calculating…"));
-    automatic_->setEnabled(false);
-    description_ = tr("RAW sensor mosaic · linear; normalized to reported black/white levels");
-    source_->setText(description_);
-    channels_->setCurrentIndex(0);
-    channels_->setItemText(0, tr("Sensor samples"));
-    channels_->setEnabled(false);
-    requestUpdate();
-}
-
-void InspectionControls::applyParameters(const DisplayStretch &p)
-{
-    parameters_ = p;
-    const QSignalBlocker b1(black_), b2(white_), b3(midtone_);
-    black_->setValue(p.black);
-    white_->setValue(p.white);
-    midtone_->setValue(p.midtone);
-}
-
-void InspectionControls::updateParameters()
-{
-    const DisplayStretch proposed{black_->value(), white_->value(), midtone_->value()};
-    if (proposed.valid()) { parameters_ = proposed; requestUpdate(); }
-    else clipping_->setText(tr("Black must be below white"));
-}
-
-void InspectionControls::requestUpdate()
-{
+    source_->setText(description);
     ++revision_;
     dirty_ = true;
     if (!busy_) startPending();
 }
-
 void InspectionControls::startPending()
 {
-    if (!dirty_ || (image_.isNull() && !raw_)) return;
+    if (!dirty_ || image_.isNull()) return;
     dirty_ = false;
     runningRevision_ = revision_;
     worker_->input = image_;
-    worker_->raw = raw_;
-    worker_->stretch = parameters_;
-    worker_->enabled = enabled_->isChecked();
     busy_ = true;
-    worker_->start();
+    worker_->start(QThread::LowPriority);
 }
-
 void InspectionControls::finished()
 {
-    if (runningRevision_ == revision_) {
-        histogram_ = worker_->histogram;
-        plot_->setData(histogram_);
-        automatic_->setEnabled(histogram_.samples > 0);
-        clipping_->setText(worker_->output.isNull() ? tr("Cannot normalize sensor levels") : tr("Black %1 · White %2%3%4")
-            .arg(histogram_.shadowClipped).arg(histogram_.highlightClipped)
-            .arg(histogram_.sampled ? tr(" (sampled)") : QString())
-            .arg(worker_->raw ? tr(" (estimated)") : QString()));
-        emit displayReady(worker_->output);
-    }
+    if (runningRevision_ == revision_) plot_->setData(worker_->histogram);
     busy_ = false;
     startPending();
 }
-} // namespace AstroSony
+}

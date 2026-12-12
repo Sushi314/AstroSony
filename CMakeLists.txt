@@ -14,55 +14,14 @@ add_library(astrosony_core
     src/core/camerabackend.h
     src/core/capturesequence.h
     src/core/capturesequence.cpp
-    src/core/focusmeasurement.h
-    src/core/focusmeasurement.cpp
-    src/core/fitswriter.h
-    src/core/fitswriter.cpp
-    src/core/focusprocessor.h
-    src/core/focusprocessor.cpp
-    src/core/imageanalysis.h
-    src/core/imageanalysis.cpp
+    src/core/focuspeaking.h
+    src/core/focuspeaking.cpp
     src/core/imagepreview.h
     src/core/imagepreview.cpp
-    src/core/rawimageloader.h
-    src/core/rawimageloader.cpp
     src/core/simulatedcamera.h
     src/core/simulatedcamera.cpp)
 target_include_directories(astrosony_core PUBLIC src)
 target_link_libraries(astrosony_core PUBLIC Qt6::Core Qt6::Gui)
-
-# Optional FITS support. Package paths may be provided by a local CMake cache
-# or dependency manager; they are never embedded in the shared sources.
-find_path(ASTROSONY_CFITSIO_INCLUDE_DIR fitsio.h)
-find_library(ASTROSONY_CFITSIO_LIBRARY NAMES cfitsio)
-set(ASTROSONY_CFITSIO_RUNTIME "" CACHE FILEPATH "Windows CFITSIO DLL for deployment")
-if(ASTROSONY_CFITSIO_INCLUDE_DIR AND ASTROSONY_CFITSIO_LIBRARY)
-    target_include_directories(astrosony_core PRIVATE "${ASTROSONY_CFITSIO_INCLUDE_DIR}")
-    target_link_libraries(astrosony_core PRIVATE "${ASTROSONY_CFITSIO_LIBRARY}")
-    target_compile_definitions(astrosony_core PUBLIC ASTROSONY_HAS_CFITSIO=1)
-endif()
-
-# Optional system LibRaw, or a separately built local installation. No SDK or
-# dependency paths are hard-coded; simulator-only builds remain usable.
-set(ASTROSONY_LIBRAW_ROOT "" CACHE PATH "LibRaw installation or build root")
-find_path(ASTROSONY_LIBRAW_INCLUDE_DIR NAMES libraw/libraw.h HINTS "${ASTROSONY_LIBRAW_ROOT}" "${ASTROSONY_LIBRAW_ROOT}/include")
-find_library(ASTROSONY_LIBRAW_LIBRARY NAMES raw_r raw libraw HINTS "${ASTROSONY_LIBRAW_ROOT}/lib")
-if(ASTROSONY_LIBRAW_INCLUDE_DIR AND ASTROSONY_LIBRAW_LIBRARY)
-    target_compile_definitions(astrosony_core PUBLIC ASTROSONY_HAS_LIBRAW=1)
-    target_include_directories(astrosony_core PRIVATE "${ASTROSONY_LIBRAW_INCLUDE_DIR}")
-    target_link_libraries(astrosony_core PRIVATE "${ASTROSONY_LIBRAW_LIBRARY}")
-    if(WIN32)
-        find_file(ASTROSONY_LIBRAW_DLL NAMES libraw.dll raw.dll HINTS "${ASTROSONY_LIBRAW_ROOT}/bin")
-        if(NOT ASTROSONY_LIBRAW_DLL)
-            message(FATAL_ERROR "LibRaw was found but its Windows runtime DLL was not found. Set ASTROSONY_LIBRAW_DLL.")
-        endif()
-    endif()
-    message(STATUS "Full-resolution RAW decoding enabled: ${ASTROSONY_LIBRAW_LIBRARY}")
-elseif(ASTROSONY_LIBRAW_ROOT)
-    message(FATAL_ERROR "ASTROSONY_LIBRAW_ROOT does not contain the LibRaw headers and library")
-else()
-    message(STATUS "LibRaw not found; full-resolution RAW decoding disabled")
-endif()
 
 # Point this at an extracted, locally licensed Sony SimpleCli SDK package.
 # Neither the SDK nor its location belongs in the shared repository.
@@ -95,8 +54,6 @@ add_executable(AstroSony WIN32
     src/app/mainwindow.cpp
     src/app/imageviewer.h
     src/app/imageviewer.cpp
-    src/app/focuswidget.h
-    src/app/focuswidget.cpp
     src/app/inspectioncontrols.h
     src/app/inspectioncontrols.cpp
     src/app/style.h)
@@ -119,16 +76,6 @@ if(WIN32)
                 --qtpaths "${ASTROSONY_QTPATHS}" "$<TARGET_FILE:${target}>"
             COMMENT "Deploying Qt runtime for ${target}"
             VERBATIM)
-        if(ASTROSONY_LIBRAW_DLL)
-            add_custom_command(TARGET ${target} POST_BUILD
-                COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${ASTROSONY_LIBRAW_DLL}" "$<TARGET_FILE_DIR:${target}>"
-                COMMENT "Deploying LibRaw runtime" VERBATIM)
-        endif()
-        if(ASTROSONY_CFITSIO_RUNTIME)
-            add_custom_command(TARGET ${target} POST_BUILD
-                COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${ASTROSONY_CFITSIO_RUNTIME}" "$<TARGET_FILE_DIR:${target}>"
-                COMMENT "Deploying CFITSIO runtime" VERBATIM)
-        endif()
     endfunction()
     astrosony_deploy_qt(AstroSony)
     if(ASTROSONY_SONY_SDK_ROOT)

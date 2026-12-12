@@ -1,10 +1,8 @@
 #include "mainwindow.h"
 #include "imageviewer.h"
-#include "focuswidget.h"
 #include "inspectioncontrols.h"
 #include "core/capturesequence.h"
-#include "core/focusprocessor.h"
-#include "core/fitswriter.h"
+#include "core/focuspeaking.h"
 #include "core/imagepreview.h"
 #include "core/simulatedcamera.h"
 #ifdef ASTROSONY_HAS_SONY_SDK
@@ -42,7 +40,6 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
-#include <cmath>
 
 using namespace AstroSony;
 
@@ -50,7 +47,11 @@ namespace {
 // Draw a small, high-contrast indicator consistently on all desktop platforms.
 class CameraComboBox final : public QComboBox {
 public:
-    using QComboBox::QComboBox;
+    explicit CameraComboBox(QWidget *parent = nullptr) : QComboBox(parent) {
+        setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        setMinimumContentsLength(5);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    }
 protected:
     void paintEvent(QPaintEvent *event) override
     {
@@ -61,6 +62,36 @@ protected:
         painter.setBrush(isEnabled() ? QColor(QStringLiteral("#c6cbd1")) : QColor(QStringLiteral("#626770")));
         const QPointF center(width() - 12.0, height() / 2.0);
         painter.drawPolygon(QPolygonF{center + QPointF(-4, -2), center + QPointF(4, -2), center + QPointF(0, 2)});
+    }
+};
+
+class ElidedLabel final : public QLabel {
+public:
+    explicit ElidedLabel(const QString &value) { setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred); setFullText(value); }
+    void setFullText(const QString &value) { full_ = value; setToolTip(value); updateText(); }
+    QSize sizeHint() const override { auto size = QLabel::sizeHint(); size.setWidth(0); return size; }
+    QSize minimumSizeHint() const override { auto size = QLabel::minimumSizeHint(); size.setWidth(0); return size; }
+protected:
+    void resizeEvent(QResizeEvent *event) override { QLabel::resizeEvent(event); updateText(); }
+private:
+    void updateText() { QLabel::setText(fontMetrics().elidedText(full_, Qt::ElideMiddle, qMax(0, contentsRect().width()))); }
+    QString full_;
+};
+
+// Preserve the complete status text while making constrained toolbars legible.
+class ToolbarLabel final : public QLabel {
+public:
+    explicit ToolbarLabel(const QString &value, const char *style) : QLabel(value) {
+        setObjectName(QString::fromLatin1(style));
+        setMinimumWidth(0);
+    }
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter painter(this);
+        painter.setPen(palette().color(foregroundRole()));
+        painter.setFont(font());
+        painter.drawText(contentsRect(), alignment() | Qt::TextSingleLine,
+                         fontMetrics().elidedText(text(), Qt::ElideRight, contentsRect().width()));
     }
 };
 
@@ -84,6 +115,7 @@ void refreshPropertyCombo(QComboBox *control, const CameraProperty &property, bo
         control->addItems(choices);
     }
     control->setCurrentText(property.value);
+    control->setToolTip(property.value);
     control->setEnabled(enabled && currentIsChoice);
 }
 
@@ -123,25 +155,24 @@ MainWindow::MainWindow(QWidget *parent, bool enableSony)
       sequenceStopButton_(new QPushButton(tr("Stop"))), latestButton_(new QPushButton(tr("Latest image"))),
       duration_(new QSpinBox), bulbDuration_(new QSpinBox), frameCount_(new QSpinBox), interval_(new QSpinBox),
       captureMode_(new CameraComboBox), frameType_(new CameraComboBox), sonyAcquisitionLayout_(new QFormLayout),
-      simulatorExposure_(new QWidget), sonyControls_(new QWidget), status_(label(tr("Disconnected"), "muted")),
+      simulatorExposure_(new QWidget), sonyControls_(new QWidget), status_(new ToolbarLabel(tr("Disconnected"), "muted")),
       backendLabel_(label(tr("SIMULATION"), "simulation")), description_(label(tr("Simulated camera controls"), "muted")),
       note_(label(tr("Synthetic preview only · No files saved"), "muted")),
-      destinationLabel_(label(tr("No save folder selected"), "muted")),
+      destinationLabel_(new ElidedLabel(tr("No save folder selected"))),
       sequenceStatus_(label(tr("Ready"), "muted")),
       statusKind_(label(tr("SIMULATOR"), "simulation")), statusDetail_(label(tr("No physical camera connected"), "muted")),
-      viewerTitle_(label(tr("IMAGE VIEWER"), "viewerTitle")), viewer_(new ImageViewer),
+      viewerTitle_(new ToolbarLabel(tr("IMAGE VIEWER"), "viewerTitle")), viewer_(new ImageViewer),
       progressText_(label(tr("Ready"), "muted")), progress_(new QProgressBar),
       logView_(new QPlainTextEdit), progressTimer_(new QTimer(this)),
       sequence_(new CaptureSequence(this)), imagePreview_(new ImagePreview(this)),
-      historyPreview_(new ImagePreview(this)), rawLoader_(new RawImageLoader(this)), fitsWriter_(new FitsWriter(this)),
-      inspection_(new InspectionControls), focusWidget_(new FocusWidget),
-      focusProcessor_(new FocusProcessor(this)), rawButton_(new QPushButton(tr("Full RAW"))),
-      fitsButton_(new QPushButton(tr("Export FITS"))),
+      historyPreview_(new ImagePreview(this)), inspection_(new InspectionControls),
+      focusPeaking_(new FocusPeaking(this)), cameraFocusZoom_(new CameraComboBox),
+      cameraFocusZoomLabel_(label(tr("Camera zoom"), "muted")), peakingButton_(new QPushButton(tr("Focus peaking"))),
       historyList_(new QListWidget)
 {
     setWindowTitle(tr("AstroSony"));
     resize(1280, 800);
-    setMinimumSize(700, 400);
+    setMinimumSize(600, 340);
     cameras_->setObjectName(QStringLiteral("cameraCombo"));
     connectionButton_->setObjectName(QStringLiteral("connectionButton"));
     captureButton_->setObjectName(QStringLiteral("captureButton"));
@@ -154,6 +185,7 @@ MainWindow::MainWindow(QWidget *parent, bool enableSony)
     viewerTitle_->setProperty("testId", QStringLiteral("viewerTitle"));
     progressText_->setProperty("testId", QStringLiteral("progressText"));
     progress_->setObjectName(QStringLiteral("captureProgress"));
+    destinationLabel_->setObjectName(QStringLiteral("captureDestination"));
 
     auto *central = new QWidget;
     auto *root = new QVBoxLayout(central);
@@ -162,16 +194,19 @@ MainWindow::MainWindow(QWidget *parent, bool enableSony)
     auto *toolbar = new QFrame;
     toolbar->setObjectName(QStringLiteral("toolbar"));
     auto *top = new QHBoxLayout(toolbar);
-    top->setContentsMargins(20, 10, 18, 10);
-    top->setSpacing(12);
+    top->setContentsMargins(12, 8, 12, 8);
+    top->setSpacing(8);
     top->addWidget(label(QStringLiteral("ASTROSONY"), "brand"));
-    top->addSpacing(20);
-    cameras_->setMinimumWidth(200);
+    cameras_->setMinimumWidth(125);
+    cameras_->setMaximumWidth(220);
+    cameras_->setMinimumContentsLength(16);
     cameras_->setToolTip(tr("Select a discovered camera or the explicitly labeled simulator."));
     top->addWidget(cameras_);
     top->addWidget(refreshButton_);
     top->addWidget(connectionButton_);
-    top->addWidget(status_);
+    status_->setMinimumWidth(0);
+    status_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    top->addWidget(status_, 1);
     top->addStretch();
     top->addWidget(backendLabel_);
     auto *logButton = new QPushButton(tr("Diagnostic log"));
@@ -184,25 +219,29 @@ MainWindow::MainWindow(QWidget *parent, bool enableSony)
     auto *viewerFrame = new QFrame;
     viewerFrame->setObjectName(QStringLiteral("viewer"));
     auto *viewerLayout = new QVBoxLayout(viewerFrame);
-    viewerLayout->setContentsMargins(18, 15, 18, 18);
+    viewerLayout->setContentsMargins(12, 12, 12, 12);
     auto *viewerTools = new QHBoxLayout;
+    viewerTitle_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    viewerTitle_->setMinimumWidth(30);
     viewerTools->addWidget(viewerTitle_);
-    viewerTools->addStretch();
     latestButton_->setEnabled(false);
-    auto *fitButton = new QPushButton(tr("Fit"));
-    auto *actualButton = new QPushButton(tr("1:1"));
     viewerTools->addWidget(latestButton_);
-    rawButton_->setEnabled(false);
-    rawButton_->setToolTip(tr("Decode the selected ARW sensor mosaic at full resolution."));
-    viewerTools->addWidget(rawButton_);
-    fitsButton_->setEnabled(false);
-    fitsButton_->setToolTip(tr("Optionally export the decoded sensor mosaic without modifying the ARW file."));
-    viewerTools->addWidget(fitsButton_);
-    viewerTools->addWidget(fitButton);
-    viewerTools->addWidget(actualButton);
+    auto *scale = new CameraComboBox;
+    scale->setObjectName(QStringLiteral("imageScale"));
+    scale->setFixedWidth(82);
+    for (const int percent : {50, 75, 100, 150, 200, 300, 400, 600, 800})
+        scale->addItem(tr("%1%").arg(percent), percent);
+    scale->setCurrentIndex(scale->findData(100));
+    scale->setToolTip(tr("Image scale relative to the automatically fitted image."));
+    viewerTools->addWidget(label(tr("Image scale"), "muted"));
+    viewerTools->addWidget(scale);
+    auto *crosshair = new QPushButton(tr("Crosshair"));
+    crosshair->setObjectName(QStringLiteral("crosshairButton"));
+    crosshair->setCheckable(true);
+    viewerTools->addWidget(crosshair);
     viewerLayout->addLayout(viewerTools);
-    connect(fitButton, &QPushButton::clicked, viewer_, &ImageViewer::fitToWindow);
-    connect(actualButton, &QPushButton::clicked, viewer_, &ImageViewer::actualPixels);
+    connect(scale, &QComboBox::currentIndexChanged, this, [this, scale] { viewer_->setScalePercent(scale->currentData().toInt()); });
+    connect(crosshair, &QPushButton::toggled, viewer_, &ImageViewer::setCrosshairVisible);
     viewer_->setAlignment(Qt::AlignCenter);
     viewer_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
     viewerLayout->addWidget(viewer_, 1);
@@ -226,14 +265,15 @@ MainWindow::MainWindow(QWidget *parent, bool enableSony)
 
     auto *sidebar = new QFrame;
     sidebar->setObjectName(QStringLiteral("sidebar"));
+    sidebar->setMinimumWidth(0);
     auto *side = new QVBoxLayout(sidebar);
-    side->setContentsMargins(20, 18, 20, 16);
-    side->setSpacing(10);
+    side->setContentsMargins(14, 16, 14, 14);
+    side->setSpacing(8);
     side->addWidget(label(tr("CAMERA"), "section"));
     side->addWidget(description_);
     propertiesLayout_->setContentsMargins(0, 4, 0, 4);
-    propertiesLayout_->setHorizontalSpacing(14);
-    propertiesLayout_->setVerticalSpacing(10);
+    propertiesLayout_->setHorizontalSpacing(8);
+    propertiesLayout_->setVerticalSpacing(7);
     propertiesLayout_->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
     side->addLayout(propertiesLayout_);
     auto *exposurePanel = new QVBoxLayout(simulatorExposure_);
@@ -267,8 +307,36 @@ MainWindow::MainWindow(QWidget *parent, bool enableSony)
     sonyLayout->setContentsMargins(0, 4, 0, 0);
     sonyLayout->setSpacing(8);
     sonyLayout->addWidget(liveButton_);
+    auto *focusLayout = new QFormLayout;
+    focusLayout->setContentsMargins(0, 0, 0, 0);
+    focusLayout->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
+    focusLayout->addRow(cameraFocusZoomLabel_, cameraFocusZoom_);
+    cameraFocusZoomLabel_->hide();
+    cameraFocusZoom_->hide();
+    cameraFocusZoom_->setObjectName(QStringLiteral("cameraFocusZoom"));
+    connect(cameraFocusZoom_, &QComboBox::currentTextChanged, this, [this](const QString &value) {
+        if (!camera_ || !connected_ || !cameraFocusZoomSelectable_ || value == cameraFocusZoomConfirmed_) return;
+        const QSignalBlocker blocker(cameraFocusZoom_);
+        cameraFocusZoom_->setCurrentText(cameraFocusZoomConfirmed_);
+        camera_->setProperty(QStringLiteral("focusMagnification"), value);
+    });
+    sonyLayout->addLayout(focusLayout);
+    peakingButton_->setObjectName(QStringLiteral("focusPeakingButton"));
+    peakingButton_->setCheckable(true);
+    peakingButton_->setEnabled(false);
+    peakingButton_->setToolTip(tr("Highlight sharp edges in live view; software overlay only."));
+    sonyLayout->addWidget(peakingButton_);
+    connect(peakingButton_, &QPushButton::toggled, this, [this](bool enabled) {
+        peakingEnabled_ = enabled;
+        if (!enabled) { focusPeaking_->cancel(); viewer_->clearPeakingOverlay(); }
+    });
+    connect(focusPeaking_, &FocusPeaking::ready, this, [this](const QImage &frame, const QImage &overlay) {
+        if (!peakingEnabled_ || !sonyLiveRequested_ || !connected_ || camera_ != sony_) return;
+        image_ = QPixmap::fromImage(frame);
+        displayImage();
+        viewer_->setPeakingOverlay(overlay);
+    });
     sonyLayout->addWidget(destinationButton_);
-    destinationLabel_->setWordWrap(true);
     sonyLayout->addWidget(destinationLabel_);
     captureMode_->addItems({tr("Single"), tr("Sequence")});
     frameType_->addItems({tr("Light"), tr("Dark"), tr("Flat"), tr("Bias"), tr("Dark flat")});
@@ -307,105 +375,6 @@ MainWindow::MainWindow(QWidget *parent, bool enableSony)
     });
     side->addWidget(sonyControls_);
     side->addWidget(inspection_);
-    auto *focusToggle = new QPushButton(tr("Focusing ▸"));
-    focusToggle->setCheckable(true);
-    side->addWidget(focusToggle);
-    auto *focusPanel = new QWidget;
-    auto *focusLayout = new QVBoxLayout(focusPanel);
-    focusLayout->setContentsMargins(0, 0, 0, 0);
-    auto *focusButtons = new QHBoxLayout;
-    auto *selectStar = new QPushButton(tr("Select star"));
-    selectStar->setCheckable(true);
-    auto *crosshair = new QPushButton(tr("Crosshair"));
-    crosshair->setCheckable(true);
-    focusButtons->addWidget(selectStar);
-    focusButtons->addWidget(crosshair);
-    focusLayout->addLayout(focusButtons);
-    focusLayout->addWidget(focusWidget_);
-    focusPanel->hide();
-    side->addWidget(focusPanel);
-    connect(focusToggle, &QPushButton::toggled, this, [focusPanel, focusToggle](bool open) {
-        focusPanel->setVisible(open);
-        focusToggle->setText(open ? QObject::tr("Focusing ▾") : QObject::tr("Focusing ▸"));
-    });
-    connect(crosshair, &QPushButton::toggled, viewer_, &ImageViewer::setCrosshairVisible);
-    connect(selectStar, &QPushButton::toggled, viewer_, &ImageViewer::setStarSelectionEnabled);
-    connect(viewer_, &ImageViewer::starSelected, this, [this, selectStar](const QPoint &point) {
-        if (rawRenderPending_) return;
-        focusWidget_->clearMeasurements();
-        selectedStar_ = point;
-        focusTracking_ = true;
-        focusUpdateTimer_.invalidate();
-        selectStar->setChecked(false);
-        viewer_->zoomTo(point, std::max(qreal(2), viewer_->zoomFactor()));
-        const auto source = rawFrame_ ? tr("RAW mosaic · 2×2 binned, sensor pixels") :
-                            sonyLiveRequested_ ? tr("Live view · display-encoded") : tr("Preview · display-encoded");
-        focusProcessor_->measure(image_.toImage(), rawFrame_, point, source);
-        focusUpdateTimer_.start();
-    });
-    connect(focusProcessor_, &FocusProcessor::ready, focusWidget_, &FocusWidget::setMeasurement);
-    connect(inspection_, &InspectionControls::displayReady, this, [this](const QImage &rendered) {
-        if (rendered.isNull() && rawRenderPending_) {
-            rawRenderPending_ = false;
-            viewer_->setText(tr("RAW sensor display unavailable; reported sensor levels are invalid."));
-            statusBar()->showMessage(tr("RAW display unavailable; the original sensor data remains unchanged."), 10000);
-            return;
-        }
-        if (!rendered.isNull() && !(sonyLiveRequested_ && !inspection_->stretchEnabled())) {
-            viewer_->setPixmap(QPixmap::fromImage(rendered));
-            rawRenderPending_ = false;
-        }
-    });
-    connect(rawButton_, &QPushButton::clicked, this, [this] {
-        if (!displayedPath_.isEmpty()) {
-            rawButton_->setEnabled(false);
-            statusBar()->showMessage(tr("Decoding full-resolution RAW…"));
-            rawLoader_->load(displayedPath_);
-        }
-    });
-    connect(rawLoader_, &RawImageLoader::ready, this, [this](RawFramePtr frame, const QString &path) {
-        if (path != displayedPath_ || sonyLiveRequested_) return;
-        rawFrame_ = std::move(frame);
-        rawRenderPending_ = true;
-        viewer_->setText(tr("Rendering full-resolution sensor mosaic…"));
-        fitsButton_->setEnabled(FitsWriter::available());
-        focusTracking_ = false;
-        focusProcessor_->cancel();
-        focusWidget_->clearMeasurements();
-        viewerTitle_->setText(tr("RAW SENSOR MOSAIC · %1").arg(QFileInfo(path).fileName()));
-        inspection_->setRawImage(rawFrame_);
-        rawButton_->setEnabled(true);
-        statusBar()->showMessage(tr("Full-resolution RAW sensor mosaic loaded"), 5000);
-    });
-    connect(rawLoader_, &RawImageLoader::failed, this, [this](const QString &path, const QString &reason) {
-        if (path != displayedPath_) return;
-        rawButton_->setEnabled(true);
-        statusBar()->showMessage(tr("RAW decode failed: %1").arg(reason), 10000);
-        log(tr("RAW decode failed for %1: %2").arg(path, reason));
-    });
-    connect(fitsButton_, &QPushButton::clicked, this, [this] {
-        if (!rawFrame_ || displayedPath_.isEmpty()) return;
-        const QFileInfo source(displayedPath_);
-        const auto suggested = source.dir().filePath(source.completeBaseName() + QStringLiteral(".fits"));
-        const auto destination = QFileDialog::getSaveFileName(this, tr("Export linear sensor data"), suggested, tr("FITS image (*.fits)"));
-        if (destination.isEmpty()) return;
-        FitsMetadata metadata;
-        if (std::isfinite(rawFrame_->exposureSeconds) && rawFrame_->exposureSeconds > 0)
-            metadata.exposureSeconds = rawFrame_->exposureSeconds;
-        if (std::isfinite(rawFrame_->isoSpeed) && rawFrame_->isoSpeed > 0 && rawFrame_->isoSpeed <= 10000000)
-            metadata.iso = qRound(rawFrame_->isoSpeed);
-        metadata.camera = rawFrame_->cameraModel;
-        statusBar()->showMessage(tr("Writing and verifying FITS…"));
-        fitsWriter_->write(rawFrame_, destination, metadata);
-    });
-    connect(fitsWriter_, &FitsWriter::completed, this, [this](const QString &path) {
-        log(tr("FITS sensor data verified and saved: %1").arg(path));
-        statusBar()->showMessage(tr("FITS saved and verified: %1").arg(QFileInfo(path).fileName()), 10000);
-    });
-    connect(fitsWriter_, &FitsWriter::failed, this, [this](const QString &path, const QString &reason) {
-        log(tr("FITS export failed for %1: %2").arg(path, reason));
-        statusBar()->showMessage(tr("FITS export failed: %1").arg(reason), 10000);
-    });
     sonyControls_->setVisible(false);
     liveButton_->setEnabled(false);
     sonyCaptureButton_->setEnabled(false);
@@ -530,8 +499,6 @@ MainWindow::MainWindow(QWidget *parent, bool enableSony)
         latestButton_->setEnabled(!latestPath_.isEmpty());
         if (!sonyLiveRequested_ && camera_ == sony_) {
             image_ = loaded;
-            displayedPath_ = path;
-            rawButton_->setEnabled(RawImageLoader::available() && QFileInfo(path).suffix().compare(QStringLiteral("arw"), Qt::CaseInsensitive) == 0);
             viewerTitle_->setText(tr("CAPTURE PREVIEW · %1").arg(QFileInfo(path).fileName()));
             displayImage();
         }
@@ -546,19 +513,15 @@ MainWindow::MainWindow(QWidget *parent, bool enableSony)
     });
     connect(latestButton_, &QPushButton::clicked, this, [this] {
         if (latestPath_.isEmpty()) return;
-        rawLoader_->cancel();
         inspection_->cancel();
-        fitsButton_->setEnabled(false);
-        displayedPath_ = latestPath_;
-        focusTracking_ = false;
-        focusProcessor_->cancel();
+        peakingButton_->setChecked(false);
+        peakingButton_->setEnabled(false);
 #ifdef ASTROSONY_HAS_SONY_SDK
         if (sony_ && sonyLiveRequested_) static_cast<SonyCamera *>(sony_)->stopLiveView();
 #endif
         sonyLiveRequested_ = false;
         inspectingHistory_ = false;
         liveButton_->setText(tr("Start live view"));
-        rawButton_->setEnabled(RawImageLoader::available() && QFileInfo(latestPath_).suffix().compare(QStringLiteral("arw"), Qt::CaseInsensitive) == 0);
         if (latestImage_.isNull()) {
             imagePreview_->load(latestPath_);
             return;
@@ -590,13 +553,9 @@ MainWindow::MainWindow(QWidget *parent, bool enableSony)
     connect(historyList_, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) {
         const auto path = item->data(Qt::UserRole).toString();
         if (path.isEmpty()) return;
-        rawLoader_->cancel();
         inspection_->cancel();
-        fitsButton_->setEnabled(false);
-        displayedPath_ = path;
-        rawButton_->setEnabled(false);
-        focusTracking_ = false;
-        focusProcessor_->cancel();
+        peakingButton_->setChecked(false);
+        peakingButton_->setEnabled(false);
 #ifdef ASTROSONY_HAS_SONY_SDK
         if (sony_ && sonyLiveRequested_) static_cast<SonyCamera *>(sony_)->stopLiveView();
 #endif
@@ -615,30 +574,24 @@ MainWindow::MainWindow(QWidget *parent, bool enableSony)
             const auto directory = QFileDialog::getExistingDirectory(this, tr("Choose capture folder"), saveDirectory_);
             if (directory.isEmpty()) return;
             saveDirectory_ = directory;
-            destinationLabel_->setText(QDir::toNativeSeparators(directory));
-            destinationLabel_->setToolTip(QDir::toNativeSeparators(directory));
+            static_cast<ElidedLabel *>(destinationLabel_)->setFullText(QDir::toNativeSeparators(directory));
             sonyCaptureButton_->setEnabled(connected_ && camera_ == sony_ && !sonyCapturePending_);
         });
         connect(liveButton_, &QPushButton::clicked, this, [this, sony] {
             if (!connected_ || camera_ != sony_) return;
             sonyLiveRequested_ = !sonyLiveRequested_;
-            rawLoader_->cancel();
             inspection_->cancel();
-            fitsButton_->setEnabled(false);
-            focusTracking_ = false;
-            focusProcessor_->cancel();
+            if (!sonyLiveRequested_) peakingButton_->setChecked(false);
+            peakingButton_->setEnabled(sonyLiveRequested_);
             liveInspectionTimer_.invalidate();
             liveButton_->setText(sonyLiveRequested_ ? tr("Stop live view") : tr("Start live view"));
             if (sonyLiveRequested_) {
-                rawButton_->setEnabled(false);
                 viewerTitle_->setText(tr("LIVE VIEW"));
                 viewer_->setText(tr("Waiting for live view…"));
                 sony->startLiveView();
             } else {
                 sony->stopLiveView();
                 if (!latestImage_.isNull()) {
-                    displayedPath_ = latestPath_;
-                    rawButton_->setEnabled(RawImageLoader::available() && QFileInfo(latestPath_).suffix().compare(QStringLiteral("arw"), Qt::CaseInsensitive) == 0);
                     image_ = latestImage_;
                     viewerTitle_->setText(tr("LATEST CAPTURE · %1").arg(QFileInfo(latestPath_).fileName()));
                     displayImage();
@@ -661,6 +614,7 @@ MainWindow::MainWindow(QWidget *parent, bool enableSony)
                 interval_->setEnabled(false);
                 bulbDuration_->setEnabled(false);
                 destinationButton_->setEnabled(false);
+                cameraFocusZoom_->setEnabled(false);
                 for (auto *control : propertyControls_) control->setEnabled(false);
             }
         });
@@ -688,6 +642,7 @@ MainWindow::MainWindow(QWidget *parent, bool enableSony)
             interval_->setEnabled(!shutdownRequested_);
             bulbDuration_->setEnabled(!shutdownRequested_);
             destinationButton_->setEnabled(!shutdownRequested_);
+            cameraFocusZoom_->setEnabled(!shutdownRequested_ && connected_ && cameraFocusZoomSelectable_);
             for (auto it = propertyControls_.cbegin(); it != propertyControls_.cend(); ++it)
                 it.value()->setEnabled(!shutdownRequested_ && connected_ && propertySelectable_.value(it.key()));
             sequenceStatus_->setText(reason);
@@ -695,9 +650,9 @@ MainWindow::MainWindow(QWidget *parent, bool enableSony)
         });
         connect(sony, &SonyCamera::liveViewFrame, this, [this, sony](const QImage &frame) {
             if (!shutdownRequested_ && camera_ == sony_ && connected_ && sonyLiveRequested_) {
-                image_ = QPixmap::fromImage(frame);
                 viewerTitle_->setText(tr("LIVE VIEW"));
-                displayImage();
+                if (peakingEnabled_) focusPeaking_->request(frame);
+                else { image_ = QPixmap::fromImage(frame); displayImage(); }
             }
             sony->acknowledgeLiveViewFrame();
         });
@@ -831,6 +786,10 @@ void MainWindow::attachBackend(CameraBackend *backend, bool simulated)
         captureButton_->setEnabled(!shutdownRequested_ && simulated && connected && !capturing_);
         duration_->setEnabled(!shutdownRequested_ && simulated && connected && !capturing_);
         liveButton_->setEnabled(!shutdownRequested_ && !simulated && connected && !sonyCapturePending_);
+        if (!connected || simulated) {
+            peakingButton_->setChecked(false);
+            peakingButton_->setEnabled(false);
+        } else peakingButton_->setEnabled(sonyLiveRequested_);
         sonyCaptureButton_->setEnabled(!shutdownRequested_ && !simulated && connected && !sonyCapturePending_ && !sequence_->active() && !saveDirectory_.isEmpty());
         if (!connected && !simulated && !sonyReconnecting_) {
             sonyLiveRequested_ = false;
@@ -860,14 +819,8 @@ void MainWindow::updateSelection()
     CameraBackend *selected = valid ? (simulated ? simulator_ : sony_) : nullptr;
     if (camera_ != selected) {
         inspection_->cancel();
-        rawLoader_->cancel();
-        rawFrame_.clear();
-        focusProcessor_->cancel();
-        focusWidget_->clearMeasurements();
-        focusTracking_ = false;
-        rawButton_->setEnabled(false);
-        fitsButton_->setEnabled(false);
-        displayedPath_.clear();
+        peakingButton_->setChecked(false);
+        peakingButton_->setEnabled(false);
         image_ = QPixmap();
         viewer_->clear();
         viewerTitle_->setText(tr("IMAGE VIEWER"));
@@ -908,8 +861,22 @@ void MainWindow::finishSonyShutdown(bool clean)
     close();
 }
 
-void MainWindow::updateProperties(const QList<CameraProperty> &properties)
+void MainWindow::updateProperties(const QList<CameraProperty> &allProperties)
 {
+    QList<CameraProperty> properties;
+    bool hasCameraZoom = false;
+    for (const auto &property : allProperties) {
+        if (property.id == QLatin1String("focusMagnification")) {
+            hasCameraZoom = true;
+            cameraFocusZoomConfirmed_ = property.value;
+            cameraFocusZoomSelectable_ = property.writable && property.choices.contains(property.value);
+            const QSignalBlocker blocker(cameraFocusZoom_);
+            refreshPropertyCombo(cameraFocusZoom_, property, !capturing_ && !shutdownRequested_ && !sequence_->active());
+        } else properties.append(property);
+    }
+    cameraFocusZoomLabel_->setVisible(hasCameraZoom);
+    cameraFocusZoom_->setVisible(hasCameraZoom);
+    if (!hasCameraZoom) cameraFocusZoomSelectable_ = false;
     bool bulb = false;
     for (const auto &property : properties)
         if (property.id == QLatin1String("shutter") && property.value == QLatin1String("BULB")) bulb = true;
@@ -926,7 +893,7 @@ void MainWindow::updateProperties(const QList<CameraProperty> &properties)
                 const QSignalBlocker blocker(control);
                 refreshPropertyCombo(control, property, !capturing_ && !shutdownRequested_ && !sequence_->active());
             } else if (auto *value = propertyValues_.value(property.id, nullptr)) {
-                value->setText(property.value);
+                static_cast<ElidedLabel *>(value)->setFullText(property.value);
             }
         }
         return;
@@ -958,7 +925,8 @@ void MainWindow::updateProperties(const QList<CameraProperty> &properties)
                 camera_->setProperty(id, value);
             });
         } else {
-            auto *value = label(property.value, "muted");
+            auto *value = new ElidedLabel(property.value);
+            value->setObjectName(QStringLiteral("muted"));
             propertyValues_.insert(property.id, value);
             propertiesLayout_->addRow(property.label, value);
         }
@@ -968,21 +936,12 @@ void MainWindow::updateProperties(const QList<CameraProperty> &properties)
 void MainWindow::displayImage()
 {
     if (image_.isNull()) return;
-    // Coalesce live frames so a slower histogram/stretch render can finish.
-    if (sonyLiveRequested_ && !inspection_->stretchEnabled()) viewer_->setPixmap(image_);
+    viewer_->setPixmap(image_);
+    // Update the histogram at most four times per second during live view.
     if (sonyLiveRequested_ && liveInspectionTimer_.isValid() && liveInspectionTimer_.elapsed() < 250) return;
     if (sonyLiveRequested_) liveInspectionTimer_.restart();
-    rawFrame_.clear();
-    rawRenderPending_ = false;
-    fitsButton_->setEnabled(false);
-    const auto source = sonyLiveRequested_ ? tr("Live view · rendered") :
-                        camera_ == simulator_ ? tr("Simulated preview · rendered") : tr("Captured preview · rendered");
+    const auto source = sonyLiveRequested_ ? tr("Displayed live view") : tr("Displayed photograph");
     inspection_->setImage(image_.toImage(), source);
-    if (focusTracking_ && (!focusUpdateTimer_.isValid() || focusUpdateTimer_.elapsed() >= 1000)) {
-        focusProcessor_->measure(image_.toImage(), {}, selectedStar_, sonyLiveRequested_
-            ? tr("Live view · display-encoded") : tr("Preview · display-encoded"));
-        focusUpdateTimer_.restart();
-    }
 }
 
 void MainWindow::resizeEvent(QResizeEvent *event)
@@ -1044,8 +1003,7 @@ void MainWindow::restoreWindow()
     const QString directory = object.value(QStringLiteral("saveDirectory")).toString();
     if (!directory.isEmpty() && QFileInfo(directory).isDir()) {
         saveDirectory_ = directory;
-        destinationLabel_->setText(QDir::toNativeSeparators(directory));
-        destinationLabel_->setToolTip(QDir::toNativeSeparators(directory));
+        static_cast<ElidedLabel *>(destinationLabel_)->setFullText(QDir::toNativeSeparators(directory));
     }
 }
 

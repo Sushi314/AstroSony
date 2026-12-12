@@ -24,7 +24,9 @@ QString shutter(quint32 value)
     const auto divisor = std::gcd(numerator, denominator);
     numerator /= divisor;
     denominator /= divisor;
-    if (numerator < denominator)
+    // Sony presents the longer fractional steps (0.4 s and above) as
+    // decimal seconds. Keep faster exposures as conventional fractions.
+    if (quint64(numerator) * 5 < quint64(denominator) * 2)
         return QStringLiteral("%1/%2").arg(numerator).arg(denominator);
     return QStringLiteral("%1 s").arg(QString::number(double(numerator) / denominator, 'g', 8));
 }

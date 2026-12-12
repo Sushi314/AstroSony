@@ -1,9 +1,9 @@
 # Roadmap
 
 1. **Foundation (software verified on Windows):** development environment, modular C++/Qt application, dark design system, simulator, logging, tests and project documentation.
-2. **Sony communication (in progress):** optional Windows SDK USB discovery and connection are implemented and pass fake-SDK lifecycle tests; A7 IV testing is the next milestone. Actual status and capabilities, properties, live view, original-file transfer and physical verification remain planned. Check licensing and platform constraints before distribution.
-3. **Astronomical capture (planned):** safe bulb and sequences, frame identification, naming, progress, cancellation and recovery.
-4. **Imaging assistance (planned):** RAW previews, histogram, display stretching, focus measurements and optional scientifically faithful FITS.
+2. **Sony communication:** the optional Windows SDK backend implements USB discovery, connection, properties, live view, original-file transfer and reconnection. The user reports successful A7 IV testing; compatibility remains dependent on the camera and SDK. Check licensing and platform constraints before distribution.
+3. **Astronomical capture:** date-based file organization, sequences and externally timed BULB are implemented. The user reports successful three-frame sequences and a 31-second BULB acquisition. Longer BULB exposures and cancellation require further physical verification.
+4. **Imaging assistance:** embedded previews, image inspection and a displayed-image histogram support manual camera operation. Scientific processing, FITS conversion and numerical focus measurement are outside the current scope.
 5. **Linux (planned):** Debian and ARM64 builds, USB permissions, packaging and physical tests. Check compatibility earlier when environments are available.
 6. **Future integration (out of initial scope):** INDI and KStars/Ekos compatibility; possible AstroSony OS.
 
