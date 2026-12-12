@@ -4,6 +4,7 @@
 #include "bulbexposuretimer.h"
 #include <QImage>
 #include <QDate>
+#include <QElapsedTimer>
 #include <QMap>
 #include <QObject>
 #include <QSet>
@@ -63,6 +64,7 @@ private:
     QTimer shutterTimer_;
     QTimer captureTimer_;
     BulbExposureTimer bulbTimer_;
+    QElapsedTimer bulbExposureClock_;
     SCRSDK::CrDeviceHandle handle_ = 0;
     SCRSDK::CrDeviceHandle pressedHandle_ = 0;
     QStringList transferDirectories_;
@@ -79,6 +81,7 @@ private:
     bool stoppingForDisconnect_ = false;
     bool resumeLiveAfterBulb_ = false;
     bool captureUncertain_ = false;
+    bool bulbCapture_ = false;
 };
 
 } // namespace AstroSony

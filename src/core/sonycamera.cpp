@@ -82,6 +82,7 @@ class SonyWorker final : public QObject {
     Q_OBJECT
     enum class State { Idle, Connecting, Connected, Disconnecting, Waiting, StalledConnecting, StalledDisconnecting };
     enum class Event { Connected, Disconnected, Error, PropertyChanged };
+    enum class BulbTimer { Unknown, Unsupported, Off, On };
 
     // Each SDK Connect gets a distinct callback identity. Retain callbacks until
     // SDK Release so a late notification cannot be mistaken for a new session.
@@ -285,14 +286,37 @@ public:
     void captureToDirectory(const QString &directory, int bulbSeconds)
     {
         const auto reject = [this](const QString &message) { emit errorOccurred(message); emit captureOutcome(false); };
+        if (capturePending_) {
+            // A second request must never be reported as the in-flight capture's outcome.
+            emit errorOccurred(QStringLiteral("Wait for the current capture to finish before starting another."));
+            return;
+        }
+        // Settings can be changed on the camera itself without a timely callback.
+        // Read immediately before capture so safety checks do not use stale values.
+        if (state_ == State::Connected && handle_ && pendingProperty_.isEmpty()) refreshProperties();
+        if (shutterBulb_) emit diagnosticMessage(QStringLiteral("Timed BULB requested: %1 seconds").arg(bulbSeconds));
         if (state_ != State::Connected || !handle_) {
             reject(QStringLiteral("Connect the Sony camera before capture."));
         } else if (!pendingProperty_.isEmpty()) {
             reject(QStringLiteral("Wait for the camera setting to be confirmed before capture."));
         } else if (!shutterKnown_) {
             reject(QStringLiteral("Capture requires a confirmed shutter speed."));
-        } else if (shutterBulb_ && (!bulbTimerOff_ || bulbSeconds < 1 || bulbSeconds > 86400)) {
-            reject(QStringLiteral("Timed BULB requires a confirmed disabled camera BULB timer and a valid duration."));
+        } else if (shutterBulb_ && (bulbSeconds < 1 || bulbSeconds > 86400)) {
+            reject(QStringLiteral("BULB duration must be between 1 and 86400 seconds."));
+        } else if (shutterBulb_ && bulbTimer_ == BulbTimer::On) {
+            reject(QStringLiteral("The camera's internal BULB timer is enabled. Disable it in the camera menu before using AstroSony timed BULB."));
+        } else if (shutterBulb_ && bulbTimer_ == BulbTimer::Unknown) {
+            reject(QStringLiteral("The camera's internal BULB timer status is unavailable. Refresh the connection and check the camera settings before using timed BULB."));
+        } else if (shutterBulb_ && exposureKnown_ && exposure_ != SCRSDK::CrExposure_M_Manual) {
+            reject(QStringLiteral("Set the camera exposure mode to Manual (M) for timed BULB."));
+        } else if (shutterBulb_ && shutterTypeKnown_ && shutterType_ != SCRSDK::CrShutterType_MechanicalShutter) {
+            reject(QStringLiteral("Set the camera shutter type to Mechanical for timed BULB."));
+        } else if (shutterBulb_ && silentKnown_ && silent_ != SCRSDK::CrSilentMode_Off) {
+            reject(QStringLiteral("Turn off Silent Mode on the camera for timed BULB."));
+        } else if (shutterBulb_ && driveKnown_ && drive_ != SCRSDK::CrDrive_Single) {
+            reject(QStringLiteral("Set the camera drive mode to Single Shooting for timed BULB; self-timers and continuous modes cannot be timed accurately by AstroSony."));
+        } else if (shutterBulb_ && intervalKnown_ && interval_ != SCRSDK::CrIntervalRecMode_OFF) {
+            reject(QStringLiteral("Turn off the camera's interval shooting function before starting timed BULB."));
         } else if (!hostTransferEnabled_) {
             reject(QStringLiteral("Camera storage destination must include the host computer before capture."));
         } else {
@@ -307,6 +331,12 @@ public:
             if (expected.isEmpty()) {
                 reject(QStringLiteral("Capture requires a confirmed JPEG or RAW transfer format; check the camera's file format and PC save settings."));
                 return;
+            }
+            if (shutterBulb_) {
+                if (!exposureKnown_ || !shutterTypeKnown_ || !driveKnown_ || !silentKnown_ || !intervalKnown_)
+                    emit diagnosticMessage(QStringLiteral("Some BULB prerequisites were not reported by the SDK. Verify Manual (M), Mechanical shutter, Single Shooting, Silent Mode off and camera interval shooting off."));
+                if (!longExposureNrKnown_)
+                    emit diagnosticMessage(QStringLiteral("Long-exposure noise reduction status unavailable; check the camera menu. If enabled, transfer may be delayed."));
             }
             media_->capture(handle_, directory, expected, shutterBulb_ ? qint64(bulbSeconds) * 1000 : shutterExposureMs_, shutterBulb_);
         }
@@ -336,7 +366,8 @@ private:
         if (state_ != State::Connected || !handle_) return;
         if (media_->bulbActive()) { propertyTimer_->start(500); return; }
         shutterKnown_ = false;
-        bulbTimerOff_ = false;
+        bulbTimer_ = BulbTimer::Unknown;
+        exposureKnown_ = shutterTypeKnown_ = driveKnown_ = longExposureNrKnown_ = silentKnown_ = intervalKnown_ = false;
         hostTransferEnabled_ = false;
         fileTypeKnown_ = rawSaveKnown_ = false;
         SCRSDK::CrDeviceProperty *properties = nullptr;
@@ -346,8 +377,21 @@ private:
         QList<CameraProperty> updated;
         bool confirmed = false;
         if (result == SCRSDK::CrError_None && properties && count >= 0) {
+            bool timerPresent = false;
             for (CrInt32 i = 0; i < count; ++i) {
                 const auto &p = properties[i];
+                if (p.GetCode() == SCRSDK::CrDeviceProperty_BulbTimerSetting) {
+                    timerPresent = true;
+                    if (!p.IsGetEnableCurrentValue()) {
+                        emit diagnosticMessage(QStringLiteral("BULB timer property present but temporarily unreadable."));
+                    } else {
+                        const auto value = p.GetCurrentValue();
+                        emit diagnosticMessage(QStringLiteral("BULB timer property value: %1 (%2)").arg(value).arg(value == SCRSDK::CrBulbTimerSetting_Off ? QStringLiteral("off") : value == SCRSDK::CrBulbTimerSetting_On ? QStringLiteral("on") : QStringLiteral("unknown")));
+                        if (value == SCRSDK::CrBulbTimerSetting_Off) bulbTimer_ = BulbTimer::Off;
+                        else if (value == SCRSDK::CrBulbTimerSetting_On) bulbTimer_ = BulbTimer::On;
+                    }
+                    continue;
+                }
                 if (!p.IsGetEnableCurrentValue()) continue;
                 if (p.GetCode() == SCRSDK::CrDeviceProperty_ShutterSpeed) {
                     const auto raw = p.GetCurrentValue();
@@ -359,8 +403,19 @@ private:
                         const auto denominator = raw & 0xffffu;
                         shutterExposureMs_ = static_cast<qint64>((numerator * 1000u + denominator - 1) / denominator);
                     }
-                } else if (p.GetCode() == SCRSDK::CrDeviceProperty_BulbTimerSetting) {
-                    bulbTimerOff_ = p.GetCurrentValue() == SCRSDK::CrBulbTimerSetting_Off;
+                } else if (p.GetCode() == SCRSDK::CrDeviceProperty_ExposureProgramMode) {
+                    exposureKnown_ = true; exposure_ = p.GetCurrentValue();
+                } else if (p.GetCode() == SCRSDK::CrDeviceProperty_ShutterType) {
+                    shutterTypeKnown_ = true; shutterType_ = p.GetCurrentValue();
+                } else if (p.GetCode() == SCRSDK::CrDeviceProperty_DriveMode) {
+                    driveKnown_ = true; drive_ = p.GetCurrentValue();
+                } else if (p.GetCode() == SCRSDK::CrDeviceProperty_SilentMode) {
+                    silentKnown_ = true; silent_ = p.GetCurrentValue();
+                } else if (p.GetCode() == SCRSDK::CrDeviceProperty_Interval_Rec_Mode) {
+                    intervalKnown_ = true; interval_ = p.GetCurrentValue();
+                } else if (p.GetCode() == SCRSDK::CrDeviceProperty_LongExposureNR) {
+                    longExposureNrKnown_ = true;
+                    emit diagnosticMessage(QStringLiteral("Long-exposure noise reduction property value: %1%2").arg(p.GetCurrentValue()).arg(p.GetCurrentValue() == SCRSDK::CrLongExposureNR_On ? QStringLiteral(" (enabled; transfer may be delayed)") : QString()));
                 } else if (p.GetCode() == SCRSDK::CrDeviceProperty_StillImageStoreDestination) {
                     const auto destination = p.GetCurrentValue();
                     hostTransferEnabled_ = destination == SCRSDK::CrStillImageStoreDestination_HostPC ||
@@ -370,6 +425,14 @@ private:
                 } else if (p.GetCode() == SCRSDK::CrDeviceProperty_RAW_J_PC_Save_Image) {
                     rawSaveKnown_ = true; rawSave_ = p.GetCurrentValue();
                 }
+            }
+            if (!timerPresent && model_.compare(QStringLiteral("ILCE-7M4"), Qt::CaseInsensitive) == 0) {
+                // Sony SDK 2.02 Device Property List: this model does not implement
+                // BulbTimerSetting. A failed/unreadable read is never treated as absence.
+                bulbTimer_ = BulbTimer::Unsupported;
+                emit diagnosticMessage(QStringLiteral("BULB timer property absent; SDK 2.02 lists ILCE-7M4 internal timer as unsupported."));
+            } else if (!timerPresent) {
+                emit diagnosticMessage(QStringLiteral("BULB timer property absent; support for this camera model is unknown."));
             }
             for (const auto &definition : propertyDefinitions) {
                 for (CrInt32 i = 0; i < count; ++i) {
@@ -395,9 +458,11 @@ private:
             }
             emit propertiesChanged(updated);
         } else if (result != SCRSDK::CrError_None) {
+            emit diagnosticMessage(QStringLiteral("BULB timer availability unknown: Sony property read failed."));
             emit propertiesChanged({});
             emit errorOccurred(QStringLiteral("Sony camera settings could not be read (%1).").arg(sdkError(result)));
         } else {
+            emit diagnosticMessage(QStringLiteral("BULB timer availability unknown: Sony property read returned no properties."));
             emit propertiesChanged(updated);
         }
         if (properties) {
@@ -490,6 +555,7 @@ private:
             emit statusChanged(QStringLiteral("Sony camera unavailable or its identifier is ambiguous."));
             return;
         }
+        model_ = sonyString(info->GetModel()).trimmed();
         cancelPending_ = false;
         auto cb = std::make_unique<Callback>(this, ++generation_);
         activeCallback_ = cb.get();
@@ -675,7 +741,10 @@ private:
     bool wantsLiveView_ = false;
     bool shutterKnown_ = false;
     bool shutterBulb_ = false;
-    bool bulbTimerOff_ = false;
+    BulbTimer bulbTimer_ = BulbTimer::Unknown;
+    QString model_;
+    bool exposureKnown_ = false, shutterTypeKnown_ = false, driveKnown_ = false, longExposureNrKnown_ = false, silentKnown_ = false, intervalKnown_ = false;
+    quint64 exposure_ = 0, shutterType_ = 0, drive_ = 0, silent_ = 0, interval_ = 0;
     qint64 shutterExposureMs_ = 0;
     bool hostTransferEnabled_ = false;
     bool fileTypeKnown_ = false;

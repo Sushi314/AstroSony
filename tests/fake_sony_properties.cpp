@@ -7,12 +7,13 @@ namespace {
 std::atomic<CrInt64u> iso{800};
 std::atomic<CrInt32u> shutterValue{(1u << 16) | 125u};
 std::atomic<CrInt32u> fileTypeValue{0};
-std::atomic<int> bulbTimer{-1}; // -1 means the camera did not report the setting.
+std::atomic<int> bulbTimer{-1}; // -1 absent, -2 present but unreadable.
+std::atomic<int> exposureMode{-1}, shutterType{-1}, driveMode{-1}, longNr{-1}, silentMode{-1}, intervalMode{-1};
 std::atomic<bool> accept{true}, writable{true}, getError{false};
 std::atomic<int> writes{0};
 }
 
-extern "C" __declspec(dllexport) void FakePropertyReset() { iso = 800; shutterValue = (1u << 16) | 125u; fileTypeValue = 0; bulbTimer = -1; accept = true; writable = true; getError = false; writes = 0; }
+extern "C" __declspec(dllexport) void FakePropertyReset() { iso = 800; shutterValue = (1u << 16) | 125u; fileTypeValue = 0; bulbTimer = -1; exposureMode = shutterType = driveMode = longNr = silentMode = intervalMode = -1; accept = true; writable = true; getError = false; writes = 0; }
 extern "C" __declspec(dllexport) void FakePropertyAccept(bool value) { accept = value; }
 extern "C" __declspec(dllexport) void FakePropertyWritable(bool value) { writable = value; }
 extern "C" __declspec(dllexport) int FakePropertyWrites() { return writes; }
@@ -20,6 +21,8 @@ extern "C" __declspec(dllexport) void FakePropertyGetError(bool value) { getErro
 extern "C" __declspec(dllexport) void FakePropertyShutter(CrInt32u value) { shutterValue = value; }
 extern "C" __declspec(dllexport) void FakePropertyFileType(CrInt32u value) { fileTypeValue = value; }
 extern "C" __declspec(dllexport) void FakePropertyBulbTimer(int value) { bulbTimer = value; }
+extern "C" __declspec(dllexport) void FakePropertyBulbPrerequisites(int exposure, int shutter, int drive, int nr) { exposureMode = exposure; shutterType = shutter; driveMode = drive; longNr = nr; }
+extern "C" __declspec(dllexport) void FakePropertyBulbModes(int silent, int interval) { silentMode = silent; intervalMode = interval; }
 
 namespace SCRSDK {
 CrDeviceProperty::CrDeviceProperty() : code(0), valueType(CrDataType_Undefined), enableFlag(CrEnableValue_True),
@@ -44,7 +47,7 @@ CrError GetDeviceProperties(CrDeviceHandle, CrDeviceProperty **properties, CrInt
 {
     if (getError) { *properties = nullptr; *count = 0; return CrError_Generic_Unknown; }
     const int timerValue = bulbTimer.load();
-    *count = timerValue < 0 ? 5 : 6;
+    *count = 5 + (timerValue != -1) + (exposureMode >= 0) + (shutterType >= 0) + (driveMode >= 0) + (longNr >= 0) + (silentMode >= 0) + (intervalMode >= 0);
     *properties = new CrDeviceProperty[*count];
     auto &sensitivity = (*properties)[0];
     sensitivity.SetCode(CrDeviceProperty_IsoSensitivity);
@@ -66,13 +69,27 @@ CrError GetDeviceProperties(CrDeviceHandle, CrDeviceProperty **properties, CrInt
     auto &fileType = (*properties)[4];
     fileType.SetCode(CrDeviceProperty_FileType); fileType.SetValueType(CrDataType_UInt16);
     fileType.SetCurrentValue(fileTypeValue);
-    if (timerValue >= 0) {
-        auto &timer = (*properties)[5];
+    int next = 5;
+    if (timerValue != -1) {
+        auto &timer = (*properties)[next++];
         timer.SetCode(CrDeviceProperty_BulbTimerSetting);
         timer.SetValueType(CrDataType_UInt8);
         timer.SetCurrentValue(static_cast<CrInt64u>(timerValue));
-        timer.SetPropertyEnableFlag(CrEnableValue_DisplayOnly);
+        timer.SetPropertyEnableFlag(timerValue == -2 ? CrEnableValue_False : CrEnableValue_DisplayOnly);
     }
+    const auto add = [&](CrInt32u code, int value) {
+        if (value < 0) return;
+        auto &property = (*properties)[next++];
+        property.SetCode(code); property.SetValueType(CrDataType_UInt32);
+        property.SetCurrentValue(static_cast<CrInt64u>(value));
+        property.SetPropertyEnableFlag(CrEnableValue_DisplayOnly);
+    };
+    add(CrDeviceProperty_ExposureProgramMode, exposureMode);
+    add(CrDeviceProperty_ShutterType, shutterType);
+    add(CrDeviceProperty_DriveMode, driveMode);
+    add(CrDeviceProperty_LongExposureNR, longNr);
+    add(CrDeviceProperty_SilentMode, silentMode);
+    add(CrDeviceProperty_Interval_Rec_Mode, intervalMode);
     return CrError_None;
 }
 CrError ReleaseDeviceProperties(CrDeviceHandle, CrDeviceProperty *properties) { delete[] properties; return CrError_None; }

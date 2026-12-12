@@ -41,6 +41,7 @@ SonyMediaSession::SonyMediaSession(QObject *parent, std::function<QDate()> dateP
         // A missing callback does not prove the camera is idle: request a
         // connection reset and retain every staged file for recovery.
         if (!capturePending_) return;
+        if (bulbCapture_) emit diagnosticMessage(tr("BULB transfer did not complete within the allowed time; capture outcome is unknown."));
         capturePending_ = false;
         captureUncertain_ = true;
         emit captureOutcome(false);
@@ -93,6 +94,7 @@ void SonyMediaSession::pollFrame()
 void SonyMediaSession::capture(SCRSDK::CrDeviceHandle handle, const QString &directory,
                                const QStringList &expectedExtensions, qint64 exposureDurationMs, bool bulb)
 {
+    if (bulb) emit diagnosticMessage(tr("BULB requested duration: %1 ms.").arg(exposureDurationMs));
     if (pressedHandle_ || capturePending_) {
         const QString message = tr("A capture is already in progress; the new request was rejected.");
         emit errorOccurred(message);
@@ -150,10 +152,20 @@ void SonyMediaSession::capture(SCRSDK::CrDeviceHandle handle, const QString &dir
         resumeLiveAfterBulb_ = liveTimer_.isActive();
         liveTimer_.stop();
     }
+    bulbCapture_ = bulb;
     QElapsedTimer exposureClock;
     exposureClock.start(); // Includes latency of the synchronous SDK Down call.
+    if (bulb) {
+        bulbExposureClock_.start();
+        emit diagnosticMessage(tr("BULB exposure start: issuing shutter Down."));
+    }
     const auto press = SonyMedia::pressShutter(handle);
     const qint64 downLatencyMs = exposureClock.elapsed();
+    if (bulb) {
+        emit diagnosticMessage(tr("BULB shutter Down returned 0x%1 after %2 ms.")
+                               .arg(static_cast<quint32>(press.sdkError), 8, 16, QLatin1Char('0'))
+                               .arg(downLatencyMs));
+    }
     if (bulb && downLatencyMs >= 100) {
         emit diagnosticMessage(tr("SDK shutter Down took %1 ms; release cannot be sent while the SDK call is blocked.")
                                .arg(downLatencyMs));
@@ -165,6 +177,8 @@ void SonyMediaSession::capture(SCRSDK::CrDeviceHandle handle, const QString &dir
         const auto release = SonyMedia::releaseShutter(handle);
         emit diagnosticMessage(tr("Best-effort SDK shutter Up returned 0x%1; camera-side termination is unconfirmed.")
                                .arg(static_cast<quint32>(release.sdkError), 8, 16, QLatin1Char('0')));
+        if (bulb) emit diagnosticMessage(tr("BULB best-effort release returned %1 ms after the shutter Down request.")
+                                         .arg(bulbExposureClock_.elapsed()));
         if (!release.ok()) reportError(release);
         captureUncertain_ = true;
         emit captureOutcome(false);
@@ -183,8 +197,13 @@ void SonyMediaSession::capture(SCRSDK::CrDeviceHandle handle, const QString &dir
     }
     capturePending_ = true;
     constexpr qint64 transferAllowanceMs = 120000;
-    const qint64 maxExposureMs = std::numeric_limits<int>::max() - transferAllowanceMs;
-    const auto timeoutMs = qBound(qint64(0), exposureDurationMs, maxExposureMs) + transferAllowanceMs;
+    // Long-exposure noise reduction may occupy the camera for another full
+    // exposure duration before the transfer can start. This allowance avoids
+    // calling an otherwise normal long BULB capture a transfer failure.
+    const qint64 multiplier = bulb ? 2 : 1;
+    const qint64 maxExposureMs = (std::numeric_limits<int>::max() - transferAllowanceMs) / multiplier;
+    const auto timeoutMs = qBound(qint64(0), exposureDurationMs, maxExposureMs) * multiplier
+                           + transferAllowanceMs;
     captureTimer_.start(static_cast<int>(timeoutMs));
     emit captureStateChanged(true, bulb ? tr("BULB exposure in progress.") : tr("Waiting for capture transfer."));
     pressedHandle_ = handle;
@@ -209,6 +228,11 @@ void SonyMediaSession::capture(SCRSDK::CrDeviceHandle handle, const QString &dir
 
 void SonyMediaSession::finishBulb(bool cancelled)
 {
+    if (cancelled) {
+        emit diagnosticMessage(stoppingForDisconnect_
+            ? tr("BULB cancelled due to disconnection or shutdown; requesting shutter Up.")
+            : tr("BULB cancellation requested; requesting shutter Up."));
+    }
     const bool released = releasePressedShutter();
     if (cancelled || !released) {
         captureUncertain_ = true;
@@ -234,7 +258,14 @@ bool SonyMediaSession::releasePressedShutter()
     if (!pressedHandle_) return true;
     const auto handle = pressedHandle_;
     pressedHandle_ = 0;
+    const qint64 elapsedBeforeRelease = bulbCapture_ && bulbExposureClock_.isValid()
+                                            ? bulbExposureClock_.elapsed() : -1;
     const auto release = SonyMedia::releaseShutter(handle);
+    if (elapsedBeforeRelease >= 0) {
+        emit diagnosticMessage(tr("BULB shutter Up returned 0x%1; command interval %2 ms, release returned at %3 ms. Camera-side shutter timing is unconfirmed.")
+                               .arg(static_cast<quint32>(release.sdkError), 8, 16, QLatin1Char('0'))
+                               .arg(elapsedBeforeRelease).arg(bulbExposureClock_.elapsed()));
+    }
     if (!release.ok()) {
         reportError(release);
         return false;
@@ -256,6 +287,8 @@ void SonyMediaSession::handleReleaseFailure()
 
 void SonyMediaSession::cancelCapture()
 {
+    if (bulbCapture_ && capturePending_ && !bulbTimer_.active())
+        emit diagnosticMessage(tr("BULB capture cancellation requested while waiting for image transfer; result is unknown."));
     if (bulbTimer_.active()) {
         bulbTimer_.cancel();
     } else if (capturePending_) {
@@ -306,6 +339,7 @@ void SonyMediaSession::transferCompleted(const QString &filename, CrInt32u type)
     const QString suffix = normalizedExtension(QFileInfo(path).suffix());
     if (capturePending_ && QFileInfo(path).absolutePath() == pendingDirectory_
         && expectedExtensions_.contains(suffix)) {
+        if (bulbCapture_) emit diagnosticMessage(tr("BULB transfer callback received: %1.").arg(QFileInfo(path).fileName()));
         receivedExtensions_.insert(suffix);
         receivedFiles_.insert(suffix, path);
         finishIfTransfersComplete();
@@ -326,6 +360,9 @@ void SonyMediaSession::finishIfTransfersComplete()
     captureTimer_.stop();
     capturePending_ = false;
     const bool success = organizeCompletedFiles();
+    if (bulbCapture_) emit diagnosticMessage(success
+        ? tr("BULB transfer complete; all expected files were verified and saved.")
+        : tr("BULB transfer finalization failed; capture outcome is not successful."));
     emit captureOutcome(success);
     emit captureStateChanged(false, success ? tr("Capture files saved.")
                                             : tr("Capture transfer could not be finalized; staged files were retained."));

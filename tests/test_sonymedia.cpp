@@ -39,6 +39,7 @@ private slots:
     void failedFinalizationRetainsSource();
     void failedDownAttemptsRelease();
     void bulbIncludesDownLatency();
+    void bulbDiagnosticsAndTransferCompletion();
     void overlappingCaptureIsRejectedSeparately();
 };
 
@@ -352,9 +353,59 @@ void TestSonyMedia::failedDownAttemptsRelease()
     QCOMPARE(outcome.count(), 1);
     QCOMPARE(outcome.first().first().toBool(), false);
     QCOMPARE(reset.count(), 1);
-    QCOMPARE(diagnostics.count(), 2);
-    QVERIFY(diagnostics.first().first().toString().contains(QStringLiteral("Down")));
-    QVERIFY(diagnostics.last().first().toString().contains(QStringLiteral("Up")));
+    QVERIFY(diagnostics.count() >= 6);
+    bool downLogged = false, upLogged = false;
+    for (const auto &record : diagnostics) {
+        downLogged |= record.first().toString().contains(QStringLiteral("Down"));
+        upLogged |= record.first().toString().contains(QStringLiteral("Up"));
+    }
+    QVERIFY(downLogged);
+    QVERIFY(upLogged);
+    session.stopForDisconnect();
+}
+
+void TestSonyMedia::bulbDiagnosticsAndTransferCompletion()
+{
+    QTemporaryDir tmp;
+    AstroSony::SonyMediaSession session;
+    QSignalSpy diagnostics(&session, &AstroSony::SonyMediaSession::diagnosticMessage);
+    QSignalSpy outcome(&session, &AstroSony::SonyMediaSession::captureOutcome);
+    const auto hasMessage = [&diagnostics](const QString &fragment) {
+        for (const auto &record : diagnostics) {
+            if (record.first().toString().contains(fragment)) return true;
+        }
+        return false;
+    };
+
+    session.capture(1, tmp.path(), {QStringLiteral("arw")}, 100, true);
+    auto *timeout = session.findChild<QTimer *>(QStringLiteral("sonyCaptureTimeout"));
+    QVERIFY(timeout);
+    QCOMPARE(timeout->interval(), 120200); // Exposure, possible in-camera dark frame, transfer allowance.
+    QTRY_COMPARE_WITH_TIMEOUT(FakeMediaUp(), 1, 1500);
+    QCOMPARE(outcome.count(), 0); // An accepted Up alone never proves transfer completion.
+    QVERIFY(hasMessage(QStringLiteral("requested duration: 100 ms")));
+    QVERIFY(hasMessage(QStringLiteral("exposure start")));
+    QVERIFY(hasMessage(QStringLiteral("shutter Down returned 0x00000000")));
+    QVERIFY(hasMessage(QStringLiteral("shutter Up returned 0x00000000")));
+    QVERIFY(hasMessage(QStringLiteral("command interval")));
+    QVERIFY(!hasMessage(QStringLiteral("transfer complete")));
+
+    QFile raw(QDir(session.pendingStagingDirectory()).filePath(QStringLiteral("DSC00001.ARW")));
+    QVERIFY(raw.open(QIODevice::WriteOnly));
+    QCOMPARE(raw.write("raw"), 3);
+    raw.close();
+    session.transferCompleted(raw.fileName(), 0xffffffffu);
+    QCOMPARE(outcome.count(), 1);
+    QVERIFY(outcome.first().first().toBool());
+    QVERIFY(hasMessage(QStringLiteral("transfer callback received")));
+    QVERIFY(hasMessage(QStringLiteral("transfer complete")));
+
+    session.capture(1, tmp.path(), {QStringLiteral("arw")}, 600000, true);
+    QCOMPARE(timeout->interval(), 1320000);
+    session.cancelCapture();
+    QVERIFY(hasMessage(QStringLiteral("cancellation requested")));
+    QCOMPARE(outcome.count(), 2);
+    QVERIFY(!outcome.last().first().toBool());
     session.stopForDisconnect();
 }
 

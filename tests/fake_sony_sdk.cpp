@@ -18,6 +18,7 @@ std::atomic<int> calls{0};
 std::atomic<bool> initFails{false}, connectFails{false}, noCameras{false};
 std::atomic<int> enumCount{0}, connectCount{0}, disconnectCount{0}, releaseCount{0};
 std::atomic<bool> otherCamera{false}, reconnectEnabled{false};
+std::atomic<bool> a7ivModel{false};
 std::atomic<bool> duplicateCamera{false};
 std::atomic<bool> lateConnectedOnRelease{false};
 std::atomic<bool> terminalCallback{false};
@@ -33,7 +34,7 @@ public:
     void Release() override {}
     CrChar *GetName() const override { return name_; }
     CrInt32u GetNameSize() const override { return 9; }
-    CrChar *GetModel() const override { return name_; }
+    CrChar *GetModel() const override { return a7ivModel ? a7iv_ : name_; }
     CrInt32u GetModelSize() const override { return 9; }
     CrInt16 GetUsbPid() const override { return 42; }
     CrInt8u *GetId() const override { return otherCamera ? otherId_ : id_; }
@@ -56,9 +57,11 @@ public:
 private:
 #ifdef _WIN32
     inline static CrChar name_[] = L"Fake Sony";
+    inline static CrChar a7iv_[] = L"ILCE-7M4";
     inline static CrChar usb_[] = L"USB";
 #else
     inline static CrChar name_[] = "Fake Sony";
+    inline static CrChar a7iv_[] = "ILCE-7M4";
     inline static CrChar usb_[] = "USB";
 #endif
     inline static CrInt8u id_[] = {1, 2, 3};
@@ -78,7 +81,7 @@ extern "C" __declspec(dllexport) void FakeReset() {
     std::lock_guard<std::mutex> guard(lock);
     callback = nullptr; calls = 0; initFails = false; connectFails = false; noCameras = false;
     enumCount = 0; connectCount = 0; disconnectCount = 0; releaseCount = 0;
-    otherCamera = false; reconnectEnabled = false;
+    otherCamera = false; reconnectEnabled = false; a7ivModel = false;
     duplicateCamera = false;
     lateConnectedOnRelease = false;
     terminalCallback = false;
@@ -86,6 +89,7 @@ extern "C" __declspec(dllexport) void FakeReset() {
     mediaImage.clear(); mediaError = 0; mediaDown = 0; mediaUp = 0; mediaSave = 0;
     mediaDownError = 0; mediaUpError = 0; mediaDownDelayMs = 0;
 }
+extern "C" __declspec(dllexport) void FakeA7IVModel(bool value) { a7ivModel = value; }
 extern "C" __declspec(dllexport) void FakeMediaImage(const unsigned char *data, int size) {
     std::lock_guard<std::mutex> guard(lock);
     mediaImage.clear();
