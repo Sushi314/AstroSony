@@ -1,11 +1,15 @@
 #pragma once
 
 #include "sonymedia.h"
+#include "bulbexposuretimer.h"
 #include <QImage>
+#include <QDate>
+#include <QMap>
 #include <QObject>
 #include <QSet>
 #include <QStringList>
 #include <QTimer>
+#include <functional>
 
 namespace AstroSony {
 
@@ -14,14 +18,19 @@ namespace AstroSony {
 class SonyMediaSession final : public QObject {
     Q_OBJECT
 public:
-    explicit SonyMediaSession(QObject *parent = nullptr);
+    explicit SonyMediaSession(QObject *parent = nullptr,
+                              std::function<QDate()> dateProvider = QDate::currentDate);
+    QString pendingStagingDirectory() const { return pendingDirectory_; }
+    bool bulbActive() const { return bulbTimer_.active(); }
     void startLiveView(SCRSDK::CrDeviceHandle handle);
     void stopLiveView();
     void acknowledgeFrame();
     // Pass the expected extensions from confirmed camera quality and PC-save
     // settings; empty means completion cannot be inferred from a callback.
     void capture(SCRSDK::CrDeviceHandle handle, const QString &directory,
-                 const QStringList &expectedExtensions = {}, qint64 exposureDurationMs = 0);
+                 const QStringList &expectedExtensions = {}, qint64 exposureDurationMs = 0,
+                 bool bulb = false);
+    void cancelCapture();
     void transferCompleted(const QString &filename, CrInt32u type);
     void stopForDisconnect();
 
@@ -30,25 +39,46 @@ signals:
     void capturedImageReady(const QImage &image, const QString &filename);
     void fileTransferred(const QString &filename);
     void captureStateChanged(bool pending, const QString &message);
+    // Emitted once per accepted capture before its pending state is cleared.
+    // False also covers unknown results; callers must never retry automatically.
+    void captureOutcome(bool success);
+    void captureRejected(const QString &reason);
+    void diagnosticMessage(const QString &message);
+    void exposureProgress(qint64 elapsedMs, qint64 remainingMs);
+    // The camera state is uncertain and must be reset by disconnecting.
+    void captureNeedsReset();
     void errorOccurred(const QString &message);
 
 private:
     void pollFrame();
-    void releasePressedShutter();
+    bool releasePressedShutter();
     void reportError(const SonyMedia::Result &result);
+    bool organizeCompletedFiles();
+    void finishIfTransfersComplete();
+    void handleReleaseFailure();
+    void finishBulb(bool cancelled);
+    void reportStagedFiles();
 
     QTimer liveTimer_;
     QTimer shutterTimer_;
     QTimer captureTimer_;
+    BulbExposureTimer bulbTimer_;
     SCRSDK::CrDeviceHandle handle_ = 0;
     SCRSDK::CrDeviceHandle pressedHandle_ = 0;
     QStringList transferDirectories_;
     QString pendingDirectory_;
+    QString pendingDestination_;
+    QDate pendingDate_;
+    QMap<QString, QString> receivedFiles_;
+    std::function<QDate()> dateProvider_;
     QSet<QString> expectedExtensions_;
     QSet<QString> receivedExtensions_;
     bool capturePending_ = false;
     bool frameOutstanding_ = false;
     bool liveErrorReported_ = false;
+    bool stoppingForDisconnect_ = false;
+    bool resumeLiveAfterBulb_ = false;
+    bool captureUncertain_ = false;
 };
 
 } // namespace AstroSony

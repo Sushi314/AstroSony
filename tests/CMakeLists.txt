@@ -11,6 +11,38 @@ if(WIN32)
 endif()
 add_test(NAME simulatedcamera COMMAND test_simulatedcamera)
 
+add_executable(test_capturesequence test_capturesequence.cpp)
+target_link_libraries(test_capturesequence PRIVATE astrosony_core Qt6::Test)
+if(WIN32)
+    set_target_properties(test_capturesequence PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/capturesequence")
+    astrosony_deploy_qt(test_capturesequence)
+    if(ASTROSONY_SONY_SDK_ROOT)
+        astrosony_deploy_sony(test_capturesequence)
+    endif()
+endif()
+add_test(NAME capturesequence COMMAND test_capturesequence)
+
+add_executable(test_bulbexposuretimer test_bulbexposuretimer.cpp ../src/core/bulbexposuretimer.h)
+target_include_directories(test_bulbexposuretimer PRIVATE ../src)
+target_link_libraries(test_bulbexposuretimer PRIVATE Qt6::Core Qt6::Test)
+if(WIN32)
+    set_target_properties(test_bulbexposuretimer PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/bulbtimer")
+    astrosony_deploy_qt(test_bulbexposuretimer)
+endif()
+add_test(NAME bulbexposuretimer COMMAND test_bulbexposuretimer)
+
+add_executable(test_imagepreview test_imagepreview.cpp)
+target_link_libraries(test_imagepreview PRIVATE astrosony_core Qt6::Gui Qt6::Test)
+if(WIN32)
+    set_target_properties(test_imagepreview PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/imagepreview")
+    astrosony_deploy_qt(test_imagepreview)
+    if(ASTROSONY_SONY_SDK_ROOT)
+        astrosony_deploy_sony(test_imagepreview)
+    endif()
+endif()
+add_test(NAME imagepreview COMMAND test_imagepreview)
+
 add_executable(test_sonypropertyvalues test_sonypropertyvalues.cpp
     ../src/core/sonypropertyvalues.cpp ../src/core/sonypropertyvalues.h)
 target_include_directories(test_sonypropertyvalues PRIVATE ../src)
@@ -25,7 +57,8 @@ add_test(NAME sonypropertyvalues COMMAND test_sonypropertyvalues)
 add_executable(test_mainwindow
     test_mainwindow.cpp
     ../src/app/mainwindow.cpp
-    ../src/app/mainwindow.h)
+    ../src/app/mainwindow.h
+    ../src/app/imageviewer.cpp ../src/app/imageviewer.h)
 target_link_libraries(test_mainwindow PRIVATE astrosony_core Qt6::Widgets Qt6::Test)
 if(WIN32)
     set_target_properties(test_mainwindow PROPERTIES
@@ -80,8 +113,11 @@ if(WIN32 AND ASTROSONY_SONY_SDK_ROOT)
     add_executable(test_sonywindow
         test_sonywindow.cpp
         ../src/app/mainwindow.cpp ../src/app/mainwindow.h
+        ../src/app/imageviewer.cpp ../src/app/imageviewer.h
         ../src/core/camerabackend.h
         ../src/core/simulatedcamera.cpp ../src/core/simulatedcamera.h
+        ../src/core/capturesequence.cpp ../src/core/capturesequence.h
+        ../src/core/imagepreview.cpp ../src/core/imagepreview.h
         ../src/core/sonycamera.cpp ../src/core/sonycamera.h
         ../src/core/sonypropertyvalues.cpp ../src/core/sonypropertyvalues.h
         ../src/core/sonymedia.h ../src/core/sonymedia.cpp
@@ -110,3 +146,12 @@ if(WIN32 AND ASTROSONY_SONY_SDK_ROOT)
     astrosony_deploy_qt(test_sonymedia)
     add_test(NAME sonymedia_fake COMMAND test_sonymedia)
 endif()
+
+add_executable(test_imageviewer test_imageviewer.cpp ../src/app/imageviewer.cpp ../src/app/imageviewer.h)
+target_include_directories(test_imageviewer PRIVATE ../src)
+target_link_libraries(test_imageviewer PRIVATE Qt6::Widgets Qt6::Test)
+if(WIN32)
+    set_target_properties(test_imageviewer PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/imageviewer")
+    astrosony_deploy_qt(test_imageviewer)
+endif()
+add_test(NAME imageviewer COMMAND test_imageviewer)

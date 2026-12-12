@@ -7,7 +7,8 @@
 #include <QPixmap>
 #include <QStringList>
 
-namespace AstroSony { class CameraBackend; struct CameraProperty; }
+namespace AstroSony { class CameraBackend; class CaptureSequence; class ImagePreview; struct CameraProperty; }
+class ImageViewer;
 class QComboBox;
 class QFormLayout;
 class QLabel;
@@ -53,7 +54,15 @@ private:
     QPushButton *liveButton_;
     QPushButton *sonyCaptureButton_;
     QPushButton *destinationButton_;
+    QPushButton *sequenceStopButton_;
+    QPushButton *latestButton_;
     QSpinBox *duration_;
+    QSpinBox *bulbDuration_;
+    QSpinBox *frameCount_;
+    QSpinBox *interval_;
+    QComboBox *captureMode_;
+    QComboBox *frameType_;
+    QFormLayout *sonyAcquisitionLayout_;
     QWidget *simulatorExposure_;
     QWidget *sonyControls_;
     QLabel *status_;
@@ -61,19 +70,25 @@ private:
     QLabel *description_;
     QLabel *note_;
     QLabel *destinationLabel_;
+    QLabel *sequenceStatus_;
     QLabel *statusKind_;
     QLabel *statusDetail_;
     QLabel *viewerTitle_;
-    QLabel *viewer_;
+    ImageViewer *viewer_;
     QLabel *progressText_;
     QProgressBar *progress_;
     QPlainTextEdit *logView_;
     QTimer *progressTimer_;
+    AstroSony::CaptureSequence *sequence_;
+    AstroSony::ImagePreview *imagePreview_;
     QMap<QString, QComboBox *> propertyControls_;
     QMap<QString, QLabel *> propertyValues_;
     QMap<QString, QString> confirmedPropertyValues_;
+    QMap<QString, bool> propertySelectable_;
     QStringList propertySchema_;
     QPixmap image_;
+    QPixmap latestImage_;
+    QString latestPath_;
     bool connected_ = false;
     bool connectionPending_ = false;
     bool sonyDiscoveryPending_ = false;
@@ -89,4 +104,5 @@ private:
     bool capturing_ = false;
     QElapsedTimer captureTimer_;
     int captureDurationMs_ = 0;
+    qint64 sequenceExposureMs_ = 0;
 };

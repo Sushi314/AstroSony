@@ -1,9 +1,10 @@
 #include "sonymediasession.h"
 
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
-#include <QImageReader>
+#include <QStandardPaths>
 #include <QUuid>
 #include <filesystem>
 #include <limits>
@@ -20,21 +21,32 @@ QString normalizedExtension(QString extension)
 }
 } // namespace
 
-SonyMediaSession::SonyMediaSession(QObject *parent) : QObject(parent)
+SonyMediaSession::SonyMediaSession(QObject *parent, std::function<QDate()> dateProvider)
+    : QObject(parent), dateProvider_(std::move(dateProvider))
 {
     liveTimer_.setParent(this);
     shutterTimer_.setParent(this);
     captureTimer_.setParent(this);
+    bulbTimer_.setParent(this);
     liveTimer_.setInterval(100);
     connect(&liveTimer_, &QTimer::timeout, this, &SonyMediaSession::pollFrame);
     shutterTimer_.setSingleShot(true);
-    connect(&shutterTimer_, &QTimer::timeout, this, &SonyMediaSession::releasePressedShutter);
+    connect(&shutterTimer_, &QTimer::timeout, this, [this] {
+        if (!releasePressedShutter()) handleReleaseFailure();
+        else finishIfTransfersComplete();
+    });
     captureTimer_.setSingleShot(true);
     captureTimer_.setObjectName(QStringLiteral("sonyCaptureTimeout"));
     connect(&captureTimer_, &QTimer::timeout, this, [this] {
-        // A missing transfer callback does not prove the camera is idle. Do
-        // not allow a second exposure until the user explicitly disconnects.
-        emit captureStateChanged(true, tr("Capture transfer timed out; result unknown. Disconnect to reset capture."));
+        // A missing callback does not prove the camera is idle: request a
+        // connection reset and retain every staged file for recovery.
+        if (!capturePending_) return;
+        capturePending_ = false;
+        captureUncertain_ = true;
+        emit captureOutcome(false);
+        emit captureStateChanged(false, tr("Capture transfer timed out; result unknown. Resetting camera connection."));
+        reportStagedFiles();
+        emit captureNeedsReset();
     });
 }
 
@@ -79,18 +91,38 @@ void SonyMediaSession::pollFrame()
 }
 
 void SonyMediaSession::capture(SCRSDK::CrDeviceHandle handle, const QString &directory,
-                               const QStringList &expectedExtensions, qint64 exposureDurationMs)
+                               const QStringList &expectedExtensions, qint64 exposureDurationMs, bool bulb)
 {
-    if (!handle || pressedHandle_ || capturePending_) {
-        emit errorOccurred(tr("The camera is unavailable or a capture is already in progress."));
+    if (pressedHandle_ || capturePending_) {
+        const QString message = tr("A capture is already in progress; the new request was rejected.");
+        emit errorOccurred(message);
+        emit captureRejected(message);
+        return;
+    }
+    if (!handle || captureUncertain_) {
+        emit errorOccurred(tr("The camera is unavailable or its capture state is unknown."));
+        emit captureOutcome(false);
         return;
     }
     const QFileInfo base(directory);
-    if (directory.isEmpty() || !base.exists() || !base.isDir() || !base.isWritable()) {
-        emit errorOccurred(tr("The save directory does not exist or is not writable."));
+    if (bulb && exposureDurationMs <= 0) {
+        emit errorOccurred(tr("A positive BULB exposure duration is required."));
+        emit captureOutcome(false);
         return;
     }
-    const QString captureDirectory = QDir(base.absoluteFilePath()).filePath(
+    if (directory.isEmpty() || !base.exists() || !base.isDir() || !base.isWritable()) {
+        emit errorOccurred(tr("The save directory does not exist or is not writable."));
+        emit captureOutcome(false);
+        return;
+    }
+    const QString stagingRoot = QDir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation))
+                                    .filePath(QStringLiteral("capture-staging"));
+    if (!QDir().mkpath(stagingRoot)) {
+        emit errorOccurred(tr("Could not create the private transfer staging directory: %1").arg(stagingRoot));
+        emit captureOutcome(false);
+        return;
+    }
+    const QString captureDirectory = QDir(stagingRoot).filePath(
         QStringLiteral("AstroSony-") + QUuid::createUuid().toString(QUuid::Id128));
     std::error_code filesystemError;
 #ifdef _WIN32
@@ -100,16 +132,49 @@ void SonyMediaSession::capture(SCRSDK::CrDeviceHandle handle, const QString &dir
 #endif
     if (!std::filesystem::create_directory(nativePath, filesystemError)) {
         emit errorOccurred(tr("Could not create a unique capture directory: %1").arg(captureDirectory));
+        emit captureOutcome(false);
         return;
     }
     // Keep even an empty capture directory on failure: a transfer may still be
     // in flight or the SDK may deliver a delayed callback.
     const auto save = SonyMedia::setSaveDirectory(handle, captureDirectory);
-    if (!save.ok()) { reportError(save); return; }
+    if (!save.ok()) { reportError(save); emit captureOutcome(false); return; }
     transferDirectories_.append(captureDirectory);
+    const QDate exposureDate = dateProvider_();
+    if (!exposureDate.isValid()) {
+        emit errorOccurred(tr("Could not determine the local capture date."));
+        emit captureOutcome(false);
+        return;
+    }
+    if (bulb) {
+        resumeLiveAfterBulb_ = liveTimer_.isActive();
+        liveTimer_.stop();
+    }
+    QElapsedTimer exposureClock;
+    exposureClock.start(); // Includes latency of the synchronous SDK Down call.
     const auto press = SonyMedia::pressShutter(handle);
-    if (!press.ok()) { reportError(press); return; }
+    const qint64 downLatencyMs = exposureClock.elapsed();
+    if (bulb && downLatencyMs >= 100) {
+        emit diagnosticMessage(tr("SDK shutter Down took %1 ms; release cannot be sent while the SDK call is blocked.")
+                               .arg(downLatencyMs));
+    }
+    if (!press.ok()) {
+        reportError(press);
+        emit diagnosticMessage(tr("SDK shutter Down returned 0x%1; requesting a best-effort Up because the camera state is unknown.")
+                               .arg(static_cast<quint32>(press.sdkError), 8, 16, QLatin1Char('0')));
+        const auto release = SonyMedia::releaseShutter(handle);
+        emit diagnosticMessage(tr("Best-effort SDK shutter Up returned 0x%1; camera-side termination is unconfirmed.")
+                               .arg(static_cast<quint32>(release.sdkError), 8, 16, QLatin1Char('0')));
+        if (!release.ok()) reportError(release);
+        captureUncertain_ = true;
+        emit captureOutcome(false);
+        emit captureNeedsReset();
+        return;
+    }
     pendingDirectory_ = captureDirectory;
+    pendingDestination_ = base.absoluteFilePath();
+    pendingDate_ = exposureDate;
+    receivedFiles_.clear();
     expectedExtensions_.clear();
     receivedExtensions_.clear();
     for (const QString &extension : expectedExtensions) {
@@ -121,19 +186,90 @@ void SonyMediaSession::capture(SCRSDK::CrDeviceHandle handle, const QString &dir
     const qint64 maxExposureMs = std::numeric_limits<int>::max() - transferAllowanceMs;
     const auto timeoutMs = qBound(qint64(0), exposureDurationMs, maxExposureMs) + transferAllowanceMs;
     captureTimer_.start(static_cast<int>(timeoutMs));
-    emit captureStateChanged(true, tr("Waiting for capture transfer."));
+    emit captureStateChanged(true, bulb ? tr("BULB exposure in progress.") : tr("Waiting for capture transfer."));
     pressedHandle_ = handle;
-    shutterTimer_.start(35);
+    if (bulb) {
+        const qint64 offsetMs = exposureClock.elapsed();
+        const qint64 remainingMs = qMax(qint64(0), exposureDurationMs - offsetMs);
+        if (remainingMs == 0) {
+            emit exposureProgress(exposureDurationMs, 0);
+            finishBulb(false);
+        } else {
+            bulbTimer_.start(remainingMs,
+                [this, offsetMs, exposureDurationMs](qint64 elapsed, qint64) {
+                    const auto total = qMin(exposureDurationMs, offsetMs + elapsed);
+                    emit exposureProgress(total, qMax(qint64(0), exposureDurationMs - total));
+                },
+                [this](bool cancelled) { finishBulb(cancelled); });
+        }
+    } else {
+        shutterTimer_.start(35);
+    }
 }
 
-void SonyMediaSession::releasePressedShutter()
+void SonyMediaSession::finishBulb(bool cancelled)
+{
+    const bool released = releasePressedShutter();
+    if (cancelled || !released) {
+        captureUncertain_ = true;
+        if (capturePending_) {
+            captureTimer_.stop();
+            capturePending_ = false;
+            emit captureOutcome(false);
+            emit captureStateChanged(false, tr("Exposure interrupted; camera state and result are unknown."));
+            reportStagedFiles();
+        }
+        if (!stoppingForDisconnect_) emit captureNeedsReset();
+    } else {
+        emit captureStateChanged(true, tr("BULB release requested; waiting for image transfer."));
+        if (resumeLiveAfterBulb_ && handle_) liveTimer_.start();
+        finishIfTransfersComplete();
+    }
+    resumeLiveAfterBulb_ = false;
+}
+
+bool SonyMediaSession::releasePressedShutter()
 {
     shutterTimer_.stop();
-    if (!pressedHandle_) return;
+    if (!pressedHandle_) return true;
     const auto handle = pressedHandle_;
     pressedHandle_ = 0;
     const auto release = SonyMedia::releaseShutter(handle);
-    if (!release.ok()) reportError(release);
+    if (!release.ok()) {
+        reportError(release);
+        return false;
+    }
+    return true;
+}
+
+void SonyMediaSession::handleReleaseFailure()
+{
+    if (!capturePending_) return;
+    captureTimer_.stop();
+    capturePending_ = false;
+    captureUncertain_ = true;
+    emit captureOutcome(false);
+    emit captureStateChanged(false, tr("Shutter release failed; camera state and result are unknown."));
+    reportStagedFiles();
+    if (!stoppingForDisconnect_) emit captureNeedsReset();
+}
+
+void SonyMediaSession::cancelCapture()
+{
+    if (bulbTimer_.active()) {
+        bulbTimer_.cancel();
+    } else if (capturePending_) {
+        releasePressedShutter();
+        if (capturePending_) {
+            captureTimer_.stop();
+            capturePending_ = false;
+            captureUncertain_ = true;
+            emit captureOutcome(false);
+            emit captureStateChanged(false, tr("Capture stopped; its result is unknown."));
+            reportStagedFiles();
+            emit captureNeedsReset();
+        }
+    }
 }
 
 void SonyMediaSession::transferCompleted(const QString &filename, CrInt32u type)
@@ -167,33 +303,122 @@ void SonyMediaSession::transferCompleted(const QString &filename, CrInt32u type)
         emit errorOccurred(tr("The transferred file could not be located: %1").arg(path));
         return;
     }
-    emit fileTransferred(path);
     const QString suffix = normalizedExtension(QFileInfo(path).suffix());
     if (capturePending_ && QFileInfo(path).absolutePath() == pendingDirectory_
         && expectedExtensions_.contains(suffix)) {
         receivedExtensions_.insert(suffix);
-        if (receivedExtensions_.contains(expectedExtensions_)) {
-            captureTimer_.stop();
-            capturePending_ = false;
-            emit captureStateChanged(false, tr("Expected capture files transferred."));
-        }
+        receivedFiles_.insert(suffix, path);
+        finishIfTransfersComplete();
+        return;
     }
-    if (suffix != QStringLiteral("jpg") && suffix != QStringLiteral("jpeg")) return;
-    QImageReader reader(path, "JPEG");
-    const QImage image = reader.read();
-    if (!image.isNull()) emit capturedImageReady(image, path);
-    else emit errorOccurred(tr("The transferred JPEG could not be displayed: %1").arg(path));
+    if (transferDirectories_.contains(QFileInfo(path).absolutePath())) {
+        emit errorOccurred(tr("Unmatched image transfer retained for recovery: %1").arg(path));
+        return;
+    }
+    // Other image callbacks are not evidence that the current capture finished.
+    emit fileTransferred(path);
+}
+
+void SonyMediaSession::finishIfTransfersComplete()
+{
+    if (!capturePending_ || pressedHandle_ || expectedExtensions_.isEmpty()
+        || !receivedExtensions_.contains(expectedExtensions_)) return;
+    captureTimer_.stop();
+    capturePending_ = false;
+    const bool success = organizeCompletedFiles();
+    emit captureOutcome(success);
+    emit captureStateChanged(false, success ? tr("Capture files saved.")
+                                            : tr("Capture transfer could not be finalized; staged files were retained."));
 }
 
 void SonyMediaSession::stopForDisconnect()
 {
+    stoppingForDisconnect_ = true;
     stopLiveView();
+    bulbTimer_.cancel();
     releasePressedShutter();
     if (capturePending_) {
         captureTimer_.stop();
         capturePending_ = false;
+        emit captureOutcome(false);
         emit captureStateChanged(false, tr("Capture interrupted; its result is unknown."));
+        reportStagedFiles();
     }
+    stoppingForDisconnect_ = false;
+    captureUncertain_ = false;
+}
+
+void SonyMediaSession::reportStagedFiles()
+{
+    if (!pendingDirectory_.isEmpty()
+        && !QDir(pendingDirectory_).entryList(QDir::Files | QDir::NoDotAndDotDot).isEmpty()) {
+        emit errorOccurred(tr("Incomplete capture files remain for recovery at %1.").arg(pendingDirectory_));
+    }
+}
+
+bool SonyMediaSession::organizeCompletedFiles()
+{
+    const QString destination = QDir(pendingDestination_).filePath(pendingDate_.toString(Qt::ISODate));
+    if (!QDir().mkpath(destination)) {
+        emit errorOccurred(tr("Could not create the date directory: %1. Staged files remain at %2.")
+                           .arg(destination, pendingDirectory_));
+        return false;
+    }
+    // Reserve the same numeric suffix for every file belonging to this capture.
+    // QFile::copy refuses to replace existing files even if another process races us.
+    QStringList targets;
+    for (int index = 0; index < 100000; ++index) {
+        targets.clear();
+        bool exists = false;
+        for (const QString &source : receivedFiles_) {
+            const QFileInfo info(source);
+            const QString name = info.completeBaseName()
+                + (index ? QStringLiteral("_%1").arg(index) : QString())
+                + QLatin1Char('.') + info.suffix();
+            const QString target = QDir(destination).filePath(name);
+            if (QFileInfo::exists(target) || targets.contains(target, Qt::CaseInsensitive)) {
+                exists = true;
+                break;
+            }
+            targets.append(target);
+        }
+        if (!exists) break;
+        targets.clear();
+    }
+    if (targets.size() != receivedFiles_.size()) {
+        emit errorOccurred(tr("No available filename was found. Staged files remain at %1.").arg(pendingDirectory_));
+        return false;
+    }
+    QStringList copied;
+    int i = 0;
+    for (const QString &source : receivedFiles_) {
+        const QString target = targets.at(i++);
+        if (!QFile::copy(source, target)) {
+            for (const auto &file : copied) QFile::remove(file);
+            emit errorOccurred(tr("Could not copy %1 without overwriting an existing file. Staged files remain at %2.")
+                               .arg(source, pendingDirectory_));
+            return false;
+        }
+        copied.append(target);
+        QFile original(source), copy(target);
+        bool matches = original.open(QIODevice::ReadOnly) && copy.open(QIODevice::ReadOnly)
+                       && original.size() > 0 && original.size() == copy.size();
+        while (matches && !original.atEnd()) {
+            const QByteArray bytes = original.read(1024 * 1024);
+            if (bytes.isEmpty() || copy.read(bytes.size()) != bytes) matches = false;
+        }
+        if (!matches || original.error() != QFileDevice::NoError || copy.error() != QFileDevice::NoError) {
+            original.close(); copy.close();
+            for (const auto &file : copied) QFile::remove(file);
+            emit errorOccurred(tr("Copy verification failed. Staged files remain at %1.").arg(pendingDirectory_));
+            return false;
+        }
+    }
+    for (const auto &source : receivedFiles_) QFile::remove(source);
+    QDir().rmdir(pendingDirectory_); // Never remove unknown or incomplete files.
+    transferDirectories_.removeAll(pendingDirectory_);
+    for (const auto &target : targets) emit fileTransferred(target);
+    return true;
 }
 
 void SonyMediaSession::reportError(const SonyMedia::Result &result)

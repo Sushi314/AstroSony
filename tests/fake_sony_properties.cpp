@@ -7,17 +7,19 @@ namespace {
 std::atomic<CrInt64u> iso{800};
 std::atomic<CrInt32u> shutterValue{(1u << 16) | 125u};
 std::atomic<CrInt32u> fileTypeValue{0};
+std::atomic<int> bulbTimer{-1}; // -1 means the camera did not report the setting.
 std::atomic<bool> accept{true}, writable{true}, getError{false};
 std::atomic<int> writes{0};
 }
 
-extern "C" __declspec(dllexport) void FakePropertyReset() { iso = 800; shutterValue = (1u << 16) | 125u; fileTypeValue = 0; accept = true; writable = true; getError = false; writes = 0; }
+extern "C" __declspec(dllexport) void FakePropertyReset() { iso = 800; shutterValue = (1u << 16) | 125u; fileTypeValue = 0; bulbTimer = -1; accept = true; writable = true; getError = false; writes = 0; }
 extern "C" __declspec(dllexport) void FakePropertyAccept(bool value) { accept = value; }
 extern "C" __declspec(dllexport) void FakePropertyWritable(bool value) { writable = value; }
 extern "C" __declspec(dllexport) int FakePropertyWrites() { return writes; }
 extern "C" __declspec(dllexport) void FakePropertyGetError(bool value) { getError = value; }
 extern "C" __declspec(dllexport) void FakePropertyShutter(CrInt32u value) { shutterValue = value; }
 extern "C" __declspec(dllexport) void FakePropertyFileType(CrInt32u value) { fileTypeValue = value; }
+extern "C" __declspec(dllexport) void FakePropertyBulbTimer(int value) { bulbTimer = value; }
 
 namespace SCRSDK {
 CrDeviceProperty::CrDeviceProperty() : code(0), valueType(CrDataType_Undefined), enableFlag(CrEnableValue_True),
@@ -41,7 +43,8 @@ CrInt8u *CrDeviceProperty::GetValues() const { return values; }
 CrError GetDeviceProperties(CrDeviceHandle, CrDeviceProperty **properties, CrInt32 *count)
 {
     if (getError) { *properties = nullptr; *count = 0; return CrError_Generic_Unknown; }
-    *count = 5;
+    const int timerValue = bulbTimer.load();
+    *count = timerValue < 0 ? 5 : 6;
     *properties = new CrDeviceProperty[*count];
     auto &sensitivity = (*properties)[0];
     sensitivity.SetCode(CrDeviceProperty_IsoSensitivity);
@@ -63,6 +66,13 @@ CrError GetDeviceProperties(CrDeviceHandle, CrDeviceProperty **properties, CrInt
     auto &fileType = (*properties)[4];
     fileType.SetCode(CrDeviceProperty_FileType); fileType.SetValueType(CrDataType_UInt16);
     fileType.SetCurrentValue(fileTypeValue);
+    if (timerValue >= 0) {
+        auto &timer = (*properties)[5];
+        timer.SetCode(CrDeviceProperty_BulbTimerSetting);
+        timer.SetValueType(CrDataType_UInt8);
+        timer.SetCurrentValue(static_cast<CrInt64u>(timerValue));
+        timer.SetPropertyEnableFlag(CrEnableValue_DisplayOnly);
+    }
     return CrError_None;
 }
 CrError ReleaseDeviceProperties(CrDeviceHandle, CrDeviceProperty *properties) { delete[] properties; return CrError_None; }

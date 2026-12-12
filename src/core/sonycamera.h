@@ -26,7 +26,7 @@ public:
     void startLiveView();
     void stopLiveView();
     void acknowledgeLiveViewFrame();
-    void captureToDirectory(const QString &directory);
+    void captureToDirectory(const QString &directory, int bulbSeconds = 0);
     // Begin asynchronous teardown before destroying this backend. Do not close
     // the application until shutdownFinished is emitted.
     void beginShutdown();
@@ -45,6 +45,8 @@ signals:
     void capturedImage(const QImage &image, const QString &filename);
     void fileTransferred(const QString &filename);
     void captureStateChanged(bool pending, const QString &message);
+    void captureOutcome(bool success);
+    void exposureProgress(qint64 elapsedMs, qint64 remainingMs);
 
 private:
     QThread *thread_;

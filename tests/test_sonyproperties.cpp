@@ -1,6 +1,8 @@
 #include "core/sonycamera.h"
 
 #include <QSignalSpy>
+#include <QStandardPaths>
+#include <QTemporaryDir>
 #include <QtTest>
 
 extern "C" __declspec(dllimport) void FakeReset();
@@ -11,7 +13,9 @@ extern "C" __declspec(dllimport) int FakePropertyWrites();
 extern "C" __declspec(dllimport) void FakePropertyGetError(bool);
 extern "C" __declspec(dllimport) void FakePropertyShutter(unsigned int);
 extern "C" __declspec(dllimport) void FakePropertyFileType(unsigned int);
+extern "C" __declspec(dllimport) void FakePropertyBulbTimer(int);
 extern "C" __declspec(dllimport) int FakeMediaDown();
+extern "C" __declspec(dllimport) int FakeMediaUp();
 extern "C" __declspec(dllimport) int FakeCalls();
 extern "C" __declspec(dllimport) void FakeConnected();
 extern "C" __declspec(dllimport) void FakeDisconnected();
@@ -22,6 +26,7 @@ class SonyPropertiesTest : public QObject {
     Q_OBJECT
 private slots:
     void confirmedAndUnconfirmedWrites();
+    void bulbTimerGateAndLiveView();
 };
 
 static CameraProperty findProperty(const QSignalSpy &spy, const QString &id)
@@ -112,6 +117,70 @@ void SonyPropertiesTest::confirmedAndUnconfirmedWrites()
         QCOMPARE(FakeMediaDown(), 0);
     }
 
+    camera.disconnectCamera();
+    QTRY_VERIFY(FakeCalls() & 8);
+    FakeDisconnected();
+    QTRY_VERIFY(state.size() >= 2);
+}
+
+void SonyPropertiesTest::bulbTimerGateAndLiveView()
+{
+    QStandardPaths::setTestModeEnabled(true);
+    QCoreApplication::setOrganizationName(QStringLiteral("AstroSonyTests"));
+    QCoreApplication::setApplicationName(QStringLiteral("SonyPropertyBulbTest"));
+    QTemporaryDir destination;
+    QVERIFY(destination.isValid());
+    FakeReset();
+    FakePropertyReset();
+    FakePropertyShutter(0); // BULB
+    FakePropertyFileType(1); // JPEG, with host transfer available in the fake.
+    SonyCamera camera;
+    QSignalSpy found(&camera, &CameraBackend::camerasDiscovered);
+    QSignalSpy settings(&camera, &CameraBackend::propertiesChanged);
+    QSignalSpy errors(&camera, &CameraBackend::errorOccurred);
+    QSignalSpy state(&camera, &CameraBackend::connectionChanged);
+    camera.discover();
+    QTRY_COMPARE(found.size(), 1);
+    const auto devices = qvariant_cast<QList<CameraInfo>>(found.first().at(0));
+    QCOMPARE(devices.size(), 1);
+    camera.connectCamera(devices.first().id);
+    QTRY_VERIFY(FakeCalls() & 4);
+    FakeConnected();
+    QTRY_VERIFY(!settings.isEmpty());
+    QCOMPARE(findProperty(settings, QStringLiteral("shutter")).value, QStringLiteral("BULB"));
+
+    // Missing or enabled camera timer is not equivalent to confirmed Off.
+    for (int timer : {-1, 1}) {
+        FakePropertyBulbTimer(timer);
+        const int previousUpdates = settings.size();
+        camera.setProperty(QStringLiteral("iso"), QStringLiteral("800"));
+        QTRY_VERIFY(settings.size() > previousUpdates);
+        errors.clear();
+        camera.captureToDirectory(destination.path(), 10);
+        QTRY_VERIFY(!errors.isEmpty());
+        QVERIFY(errors.last().at(0).toString().contains(QStringLiteral("disabled camera BULB timer")));
+        QCOMPARE(FakeMediaDown(), 0);
+    }
+
+    FakePropertyBulbTimer(0);
+    const int previousUpdates = settings.size();
+    camera.setProperty(QStringLiteral("iso"), QStringLiteral("800"));
+    QTRY_VERIFY(settings.size() > previousUpdates);
+    for (int invalid : {0, 86401}) {
+        errors.clear();
+        camera.captureToDirectory(destination.path(), invalid);
+        QTRY_VERIFY(!errors.isEmpty());
+        QCOMPARE(FakeMediaDown(), 0);
+    }
+
+    errors.clear();
+    camera.captureToDirectory(destination.path(), 10);
+    QTRY_COMPARE(FakeMediaDown(), 1);
+    camera.startLiveView();
+    QTRY_VERIFY(!errors.isEmpty());
+    QVERIFY(errors.last().at(0).toString().contains(QStringLiteral("Live view cannot be started")));
+    camera.cancelCapture();
+    QTRY_COMPARE(FakeMediaUp(), 1);
     camera.disconnectCamera();
     QTRY_VERIFY(FakeCalls() & 8);
     FakeDisconnected();

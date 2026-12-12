@@ -1,10 +1,13 @@
 #include "app/mainwindow.h"
+#include "app/style.h"
 #include "core/simulatedcamera.h"
 
 #include <QApplication>
 #include <QComboBox>
+#include <QDir>
 #include <QPushButton>
 #include <QStandardPaths>
+#include <QStyleFactory>
 #include <QtTest>
 
 extern "C" __declspec(dllimport) void FakeReset();
@@ -25,6 +28,11 @@ void SonyWindowTest::cancelReconnection()
     QStandardPaths::setTestModeEnabled(true);
     QApplication::setOrganizationName(QStringLiteral("AstroSonyTests"));
     QApplication::setApplicationName(QStringLiteral("SonyWindowTest"));
+    const QString reviewDirectory = qEnvironmentVariable("ASTROSONY_UI_REVIEW_DIR");
+    if (!reviewDirectory.isEmpty()) {
+        QApplication::setStyle(QStyleFactory::create(QStringLiteral("Fusion")));
+        qApp->setStyleSheet(QString::fromUtf8(applicationStyle));
+    }
     FakeReset();
     MainWindow window;
     window.show();
@@ -39,6 +47,24 @@ void SonyWindowTest::cancelReconnection()
     QTRY_COMPARE(FakeConnectCount(), 1);
     FakeConnected();
     QTRY_COMPARE(connection->text(), QStringLiteral("Disconnect"));
+    if (!reviewDirectory.isEmpty()) {
+        QVERIFY(QDir().mkpath(reviewDirectory));
+        QComboBox *captureMode = nullptr;
+        for (auto *combo : window.findChildren<QComboBox *>()) {
+            if (combo->findText(QStringLiteral("Sequence")) >= 0) {
+                captureMode = combo;
+                break;
+            }
+        }
+        QVERIFY(captureMode);
+        captureMode->setCurrentText(QStringLiteral("Sequence"));
+        window.resize(1920, 1080);
+        QTest::qWait(100);
+        QVERIFY(window.grab().save(QDir(reviewDirectory).filePath(QStringLiteral("sony-fake-1920x1080.png"))));
+        window.resize(1366, 768);
+        QTest::qWait(100);
+        QVERIFY(window.grab().save(QDir(reviewDirectory).filePath(QStringLiteral("sony-fake-1366x768.png"))));
+    }
     FakeSetCameraPresent(false);
     FakeDisconnectedCode(0x8207);
     QTRY_COMPARE(connection->text(), QStringLiteral("Cancel reconnect"));

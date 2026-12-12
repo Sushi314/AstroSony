@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <mutex>
 #include <thread>
@@ -25,6 +26,7 @@ bool sameReleaseThread = false;
 std::vector<CrInt8u> mediaImage;
 std::atomic<int> mediaError{0};
 std::atomic<int> mediaDown{0}, mediaUp{0}, mediaSave{0};
+std::atomic<int> mediaDownError{0}, mediaUpError{0}, mediaDownDelayMs{0};
 
 class Info final : public SCRSDK::ICrCameraObjectInfo {
 public:
@@ -82,6 +84,7 @@ extern "C" __declspec(dllexport) void FakeReset() {
     terminalCallback = false;
     sameReleaseThread = false;
     mediaImage.clear(); mediaError = 0; mediaDown = 0; mediaUp = 0; mediaSave = 0;
+    mediaDownError = 0; mediaUpError = 0; mediaDownDelayMs = 0;
 }
 extern "C" __declspec(dllexport) void FakeMediaImage(const unsigned char *data, int size) {
     std::lock_guard<std::mutex> guard(lock);
@@ -89,6 +92,8 @@ extern "C" __declspec(dllexport) void FakeMediaImage(const unsigned char *data, 
     if (data && size > 0) mediaImage.assign(data, data + size);
 }
 extern "C" __declspec(dllexport) void FakeMediaError(int error) { mediaError = error; }
+extern "C" __declspec(dllexport) void FakeMediaDownBehavior(int error, int delayMs) { mediaDownError = error; mediaDownDelayMs = delayMs; }
+extern "C" __declspec(dllexport) void FakeMediaUpError(int error) { mediaUpError = error; }
 extern "C" __declspec(dllexport) int FakeMediaDown() { return mediaDown; }
 extern "C" __declspec(dllexport) int FakeMediaUp() { return mediaUp; }
 extern "C" __declspec(dllexport) int FakeMediaSave() { return mediaSave; }
@@ -164,8 +169,12 @@ CrError SetSaveInfo(CrDeviceHandle, CrChar *, CrChar *, CrInt32) {
 }
 CrError SendCommand(CrDeviceHandle, CrInt32u command, CrCommandParam param) {
     if (command != CrCommandId_Release) return CrError_Generic_InvalidParameter;
-    if (param == CrCommandParam_Down) ++mediaDown;
-    if (param == CrCommandParam_Up) ++mediaUp;
+    if (param == CrCommandParam_Down) {
+        ++mediaDown;
+        std::this_thread::sleep_for(std::chrono::milliseconds(mediaDownDelayMs.load()));
+        if (mediaDownError) return mediaDownError;
+    }
+    if (param == CrCommandParam_Up) { ++mediaUp; if (mediaUpError) return mediaUpError; }
     return mediaError;
 }
 // The SDK header exports an unrelated inline helper that refers to this

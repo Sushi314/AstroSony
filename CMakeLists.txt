@@ -12,10 +12,14 @@ include(CTest)
 
 add_library(astrosony_core
     src/core/camerabackend.h
+    src/core/capturesequence.h
+    src/core/capturesequence.cpp
+    src/core/imagepreview.h
+    src/core/imagepreview.cpp
     src/core/simulatedcamera.h
     src/core/simulatedcamera.cpp)
 target_include_directories(astrosony_core PUBLIC src)
-target_link_libraries(astrosony_core PUBLIC Qt6::Core)
+target_link_libraries(astrosony_core PUBLIC Qt6::Core Qt6::Gui)
 
 # Point this at an extracted, locally licensed Sony SimpleCli SDK package.
 # Neither the SDK nor its location belongs in the shared repository.
@@ -46,6 +50,8 @@ add_executable(AstroSony WIN32
     src/app/main.cpp
     src/app/mainwindow.h
     src/app/mainwindow.cpp
+    src/app/imageviewer.h
+    src/app/imageviewer.cpp
     src/app/style.h)
 target_link_libraries(AstroSony PRIVATE astrosony_core Qt6::Gui Qt6::Widgets)
 
