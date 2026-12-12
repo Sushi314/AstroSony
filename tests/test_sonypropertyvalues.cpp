@@ -49,6 +49,9 @@ void SonyPropertyValuesTest::otherProperties()
     QCOMPARE(format(Kind::ImageQuality, 3), QStringLiteral("Fine"));
     QCOMPARE(format(Kind::Battery, 73), QStringLiteral("73%"));
     QCOMPARE(format(Kind::Battery, 0xffffU), QStringLiteral("Unavailable"));
+    QCOMPARE(format(Kind::FocusMagnification, 0x00000000ffffffffULL), QStringLiteral("Off"));
+    QCOMPARE(format(Kind::FocusMagnification, 0x0000002801230150ULL), QStringLiteral("4.0×"));
+    QCOMPARE(format(Kind::FocusMagnification, 0xffffffffffffffffULL), QStringLiteral("Unavailable"));
 }
 
 void SonyPropertyValuesTest::decodesSupportedValues()

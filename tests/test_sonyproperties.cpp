@@ -16,6 +16,8 @@ extern "C" __declspec(dllimport) void FakePropertyFileType(unsigned int);
 extern "C" __declspec(dllimport) void FakePropertyBulbTimer(int);
 extern "C" __declspec(dllimport) void FakePropertyBulbPrerequisites(int, int, int, int);
 extern "C" __declspec(dllimport) void FakePropertyBulbModes(int, int);
+extern "C" __declspec(dllimport) void FakePropertyMagnification(int);
+extern "C" __declspec(dllimport) unsigned long long FakePropertyMagnificationRequest();
 extern "C" __declspec(dllimport) void FakeA7IVModel(bool);
 extern "C" __declspec(dllimport) int FakeMediaDown();
 extern "C" __declspec(dllimport) int FakeMediaUp();
@@ -31,6 +33,7 @@ private slots:
     void confirmedAndUnconfirmedWrites();
     void bulbTimerGateAndLiveView();
     void a7ivWithoutInternalTimer();
+    void cameraFocusMagnification();
 };
 
 static CameraProperty findProperty(const QSignalSpy &spy, const QString &id)
@@ -40,6 +43,65 @@ static CameraProperty findProperty(const QSignalSpy &spy, const QString &id)
         for (const auto &item : properties) if (item.id == id) return item;
     }
     return {};
+}
+
+void SonyPropertiesTest::cameraFocusMagnification()
+{
+    FakeReset();
+    FakePropertyReset();
+    SonyCamera camera;
+    QSignalSpy discovered(&camera, &CameraBackend::camerasDiscovered);
+    QSignalSpy settings(&camera, &CameraBackend::propertiesChanged);
+    QSignalSpy errors(&camera, &CameraBackend::errorOccurred);
+    camera.discover();
+    QTRY_COMPARE(discovered.size(), 1);
+    const auto cameras = qvariant_cast<QList<CameraInfo>>(discovered.first().at(0));
+    camera.connectCamera(cameras.first().id);
+    QTRY_VERIFY(FakeCalls() & 4);
+    FakeConnected();
+    QTRY_VERIFY(!settings.isEmpty());
+    QVERIFY(findProperty(settings, QStringLiteral("focusMagnification")).id.isEmpty());
+
+    FakePropertyMagnification(0);
+    int updates = settings.size();
+    camera.setProperty(QStringLiteral("iso"), QStringLiteral("800"));
+    QTRY_VERIFY(settings.size() > updates);
+    auto property = findProperty(settings, QStringLiteral("focusMagnification"));
+    QCOMPARE(property.value, QStringLiteral("Off"));
+    QVERIFY(!property.writable);
+    camera.setProperty(QStringLiteral("focusMagnification"), QStringLiteral("4.0×"));
+    QTRY_VERIFY(!errors.isEmpty());
+    QCOMPARE(FakePropertyWrites(), 0);
+    errors.clear();
+
+    FakePropertyMagnification(1);
+    updates = settings.size();
+    camera.setProperty(QStringLiteral("iso"), QStringLiteral("800"));
+    QTRY_VERIFY(settings.size() > updates);
+    property = findProperty(settings, QStringLiteral("focusMagnification"));
+    QVERIFY(property.writable);
+    QVERIFY(property.choices.contains(QStringLiteral("4.0×")));
+    camera.setProperty(QStringLiteral("focusMagnification"), QStringLiteral("8.0×"));
+    QTRY_VERIFY(!errors.isEmpty());
+    QCOMPARE(FakePropertyWrites(), 0);
+    errors.clear();
+
+    camera.setProperty(QStringLiteral("focusMagnification"), QStringLiteral("4.0×"));
+    QTRY_COMPARE(FakePropertyWrites(), 1);
+    QTRY_COMPARE(findProperty(settings, QStringLiteral("focusMagnification")).value, QStringLiteral("4.0×"));
+    QCOMPARE(FakePropertyMagnificationRequest(), 0x00000028ffffffffULL);
+    QVERIFY(errors.isEmpty()); // Position differs on readback; ratio still confirms.
+
+    FakePropertyAccept(false);
+    camera.setProperty(QStringLiteral("focusMagnification"), QStringLiteral("Off"));
+    QTRY_COMPARE(FakePropertyWrites(), 2);
+    QTRY_VERIFY_WITH_TIMEOUT(!errors.isEmpty(), 5000);
+    QCOMPARE(findProperty(settings, QStringLiteral("focusMagnification")).value, QStringLiteral("4.0×"));
+    QVERIFY(errors.last().at(0).toString().contains(QStringLiteral("did not confirm")));
+
+    camera.disconnectCamera();
+    QTRY_VERIFY(FakeCalls() & 8);
+    FakeDisconnected();
 }
 
 void SonyPropertiesTest::confirmedAndUnconfirmedWrites()

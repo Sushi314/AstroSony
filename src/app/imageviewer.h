@@ -11,6 +11,7 @@ class QWheelEvent;
 // Presents the original pixmap without modifying it. QLabel::pixmap() remains
 // available to existing callers and tests; zoom and pan are display transforms.
 class ImageViewer final : public QLabel {
+    Q_OBJECT
 public:
     explicit ImageViewer(QWidget *parent = nullptr);
 
@@ -19,6 +20,12 @@ public:
     void actualPixels();
     bool isFitToWindow() const { return fit_; }
     qreal zoomFactor() const;
+    void setCrosshairVisible(bool visible);
+    void setStarSelectionEnabled(bool enabled);
+    void zoomTo(const QPointF &imagePoint, qreal scale);
+
+signals:
+    void starSelected(const QPoint &imagePoint);
 
 protected:
     void paintEvent(QPaintEvent *event) override;
@@ -37,4 +44,6 @@ private:
     QPointF pan_;
     QPointF dragPosition_;
     bool dragging_ = false;
+    bool crosshairVisible_ = false;
+    bool starSelectionEnabled_ = false;
 };

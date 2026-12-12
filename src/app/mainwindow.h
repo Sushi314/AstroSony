@@ -6,12 +6,14 @@
 #include <QMap>
 #include <QPixmap>
 #include <QStringList>
+#include "core/rawimageloader.h"
 
-namespace AstroSony { class CameraBackend; class CaptureSequence; class ImagePreview; struct CameraProperty; }
+namespace AstroSony { class CameraBackend; class CaptureSequence; class ImagePreview; class InspectionControls; class FocusWidget; class FocusProcessor; class FitsWriter; struct CameraProperty; }
 class ImageViewer;
 class QComboBox;
 class QFormLayout;
 class QLabel;
+class QListWidget;
 class QPlainTextEdit;
 class QProgressBar;
 class QPushButton;
@@ -81,6 +83,25 @@ private:
     QTimer *progressTimer_;
     AstroSony::CaptureSequence *sequence_;
     AstroSony::ImagePreview *imagePreview_;
+    AstroSony::ImagePreview *historyPreview_;
+    AstroSony::RawImageLoader *rawLoader_;
+    AstroSony::FitsWriter *fitsWriter_;
+    AstroSony::InspectionControls *inspection_;
+    AstroSony::FocusWidget *focusWidget_;
+    AstroSony::FocusProcessor *focusProcessor_;
+    AstroSony::RawFramePtr rawFrame_;
+    QPushButton *rawButton_;
+    QPushButton *fitsButton_;
+    QString displayedPath_;
+    QPoint selectedStar_;
+    bool focusTracking_ = false;
+    bool rawRenderPending_ = false;
+    QElapsedTimer focusUpdateTimer_;
+    QElapsedTimer liveInspectionTimer_;
+    QListWidget *historyList_;
+    QStringList historyQueue_;
+    bool historyLoading_ = false;
+    bool inspectingHistory_ = false;
     QMap<QString, QComboBox *> propertyControls_;
     QMap<QString, QLabel *> propertyValues_;
     QMap<QString, QString> confirmedPropertyValues_;

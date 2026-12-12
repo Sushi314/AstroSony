@@ -99,6 +99,14 @@ QString format(Kind kind, quint64 value)
         }
     case Kind::Battery:
         return value <= 100 ? QStringLiteral("%1%").arg(value) : QStringLiteral("Unavailable");
+    case Kind::FocusMagnification: {
+        // Sony reports ratio in tenths in the upper word; the lower word is
+        // the focus-frame position and is not part of the displayed ratio.
+        const auto ratio = quint32(value >> 32);
+        if (ratio == 0xffffffffU) return QStringLiteral("Unavailable");
+        if (!ratio) return QStringLiteral("Off");
+        return QStringLiteral("%1×").arg(QString::number(double(ratio) / 10.0, 'f', 1));
+    }
     }
     return unknown(value);
 }

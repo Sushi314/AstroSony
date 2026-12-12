@@ -1,13 +1,18 @@
 #include "app/mainwindow.h"
+#include "app/imageviewer.h"
 #include "app/style.h"
 #include "core/simulatedcamera.h"
+#include "core/sonycamera.h"
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDir>
 #include <QPushButton>
+#include <QPlainTextEdit>
 #include <QStandardPaths>
 #include <QStyleFactory>
+#include <QToolButton>
 #include <QtTest>
 
 extern "C" __declspec(dllimport) void FakeReset();
@@ -58,13 +63,54 @@ void SonyWindowTest::cancelReconnection()
         }
         QVERIFY(captureMode);
         captureMode->setCurrentText(QStringLiteral("Sequence"));
+        const auto fixture = qEnvironmentVariable("ASTROSONY_RAW_TEST_FILE");
+        if (!fixture.isEmpty()) {
+            auto *sony = window.findChild<AstroSony::SonyCamera *>();
+            auto *viewer = window.findChild<ImageViewer *>();
+            QVERIFY(sony);
+            QVERIFY(viewer);
+            emit sony->fileTransferred(fixture);
+            QTRY_VERIFY_WITH_TIMEOUT(!viewer->pixmap().isNull(), 10000);
+        }
+        for (auto *button : window.findChildren<QToolButton *>())
+            if (button->text() == QStringLiteral("Histogram / Stretch")) button->setChecked(true);
+        for (auto *button : window.findChildren<QPushButton *>())
+            if (button->text().startsWith(QStringLiteral("Focusing"))) button->setChecked(true);
         window.resize(1920, 1080);
         QTest::qWait(100);
         QVERIFY(window.grab().save(QDir(reviewDirectory).filePath(QStringLiteral("sony-fake-1920x1080.png"))));
         window.resize(1366, 768);
         QTest::qWait(100);
         QVERIFY(window.grab().save(QDir(reviewDirectory).filePath(QStringLiteral("sony-fake-1366x768.png"))));
+        if (!fixture.isEmpty() && AstroSony::RawImageLoader::available()) {
+            QPushButton *fullRaw = nullptr;
+            for (auto *button : window.findChildren<QPushButton *>())
+                if (button->text() == QStringLiteral("Full RAW")) fullRaw = button;
+            QVERIFY(fullRaw);
+            QVERIFY(fullRaw->isEnabled());
+            fullRaw->click();
+            auto *viewer = window.findChild<ImageViewer *>();
+            QTRY_VERIFY_WITH_TIMEOUT(viewer->pixmap().width() > 5000, 30000);
+            QVERIFY(window.grab().save(QDir(reviewDirectory).filePath(QStringLiteral("sony-fake-raw-1366x768.png"))));
+        }
     }
+    auto *sony = window.findChild<AstroSony::SonyCamera *>();
+    auto *log = window.findChild<QPlainTextEdit *>();
+    QCheckBox *verbose = nullptr;
+    for (auto *checkbox : window.findChildren<QCheckBox *>())
+        if (checkbox->text() == QStringLiteral("Verbose SDK diagnostics")) verbose = checkbox;
+    QVERIFY(sony);
+    QVERIFY(log);
+    QVERIFY(verbose);
+    const QString normalNotice = QStringLiteral("Sony OnPropertyChanged: CrError_None (test)");
+    const QString errorNotice = QStringLiteral("Sony OnPropertyChanged: CrError_Unexpected (test)");
+    emit sony->diagnosticMessage(normalNotice);
+    emit sony->diagnosticMessage(errorNotice);
+    QVERIFY(!log->toPlainText().contains(normalNotice));
+    QVERIFY(log->toPlainText().contains(errorNotice));
+    verbose->setChecked(true);
+    emit sony->diagnosticMessage(normalNotice);
+    QVERIFY(log->toPlainText().contains(normalNotice));
     FakeSetCameraPresent(false);
     FakeDisconnectedCode(0x8207);
     QTRY_COMPARE(connection->text(), QStringLiteral("Cancel reconnect"));

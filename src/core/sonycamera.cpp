@@ -33,6 +33,7 @@ const PropertyDefinition propertyDefinitions[] = {
     {SCRSDK::CrDeviceProperty_ShutterSpeed, "shutter", "Shutter", PropertyKind::Shutter},
     {SCRSDK::CrDeviceProperty_FNumber, "aperture", "Aperture", PropertyKind::Aperture},
     {SCRSDK::CrDeviceProperty_FocusMode, "focus", "Focus mode", PropertyKind::Focus},
+    {SCRSDK::CrDeviceProperty_Focus_Magnifier_Setting, "focusMagnification", "Camera focus zoom", PropertyKind::FocusMagnification},
     {SCRSDK::CrDeviceProperty_FileType, "fileType", "File format", PropertyKind::FileType},
     {SCRSDK::CrDeviceProperty_StillImageQuality, "imageQuality", "Image quality", PropertyKind::ImageQuality},
     {SCRSDK::CrDeviceProperty_BatteryRemain, "battery", "Battery", PropertyKind::Battery},
@@ -244,15 +245,21 @@ public:
                 const auto values = SonyPropertyValues::decodeChoices(property.GetValueType(), bytes);
                 const auto raw = SonyPropertyValues::findChoice(definition->kind, values, value);
                 if (!raw) break;
-                if (property.GetCurrentValue() == *raw) { sent = true; break; }
-                property.SetCurrentValue(*raw);
+                const bool magnification = definition->kind == PropertyKind::FocusMagnification;
+                if ((!magnification && property.GetCurrentValue() == *raw) ||
+                    (magnification && (property.GetCurrentValue() >> 32) == (*raw >> 32))) { sent = true; break; }
+                // Sony's invalid-position sentinel refreshes the focus frame;
+                // selecting a point on the camera is not implied here.
+                const auto requested = magnification ? ((*raw & 0xffffffff00000000ULL) | 0xffffffffULL) : *raw;
+                property.SetCurrentValue(requested);
+                if (magnification) property.SetValueType(SCRSDK::CrDataType_UInt64);
                 const auto writeResult = SCRSDK::SetDeviceProperty(handle_, &property);
                 emit diagnosticMessage(QStringLiteral("Sony SetDeviceProperty(%1) returned %2").arg(id, sdkError(writeResult)));
                 if (writeResult != SCRSDK::CrError_None) {
                     emit errorOccurred(QStringLiteral("Sony %1 change failed (%2).").arg(QString::fromLatin1(definition->label), sdkError(writeResult)));
                 } else {
                     pendingProperty_ = id;
-                    pendingValue_ = *raw;
+                    pendingValue_ = requested;
                     pendingTimer_.start();
                     sent = true;
                 }
@@ -294,7 +301,13 @@ public:
         // Settings can be changed on the camera itself without a timely callback.
         // Read immediately before capture so safety checks do not use stale values.
         if (state_ == State::Connected && handle_ && pendingProperty_.isEmpty()) refreshProperties();
-        if (shutterBulb_) emit diagnosticMessage(QStringLiteral("Timed BULB requested: %1 seconds").arg(bulbSeconds));
+        if (shutterBulb_) {
+            emit diagnosticMessage(QStringLiteral("Timed BULB requested: %1 seconds").arg(bulbSeconds));
+            const char *timerStatus = bulbTimer_ == BulbTimer::Unsupported ? "unsupported on ILCE-7M4" :
+                                      bulbTimer_ == BulbTimer::Off ? "off" :
+                                      bulbTimer_ == BulbTimer::On ? "on" : "unknown";
+            emit diagnosticMessage(QStringLiteral("Timed BULB internal timer: %1").arg(QString::fromLatin1(timerStatus)));
+        }
         if (state_ != State::Connected || !handle_) {
             reject(QStringLiteral("Connect the Sony camera before capture."));
         } else if (!pendingProperty_.isEmpty()) {
@@ -452,7 +465,9 @@ private:
                     const bool writable = definition.kind != PropertyKind::Battery && property.IsSetEnableCurrentValue() && !choices.isEmpty();
                     updated.append({id, QString::fromLatin1(definition.label),
                                     SonyPropertyValues::format(definition.kind, property.GetCurrentValue()), choices, writable});
-                    if (id == pendingProperty_ && property.GetCurrentValue() == pendingValue_) confirmed = true;
+                    if (id == pendingProperty_ && (definition.kind == PropertyKind::FocusMagnification
+                        ? (property.GetCurrentValue() >> 32) == (pendingValue_ >> 32)
+                        : property.GetCurrentValue() == pendingValue_)) confirmed = true;
                     break;
                 }
             }

@@ -54,6 +54,29 @@ qreal ImageViewer::zoomFactor() const
     return fit_ ? fitScale() : scale_;
 }
 
+void ImageViewer::setCrosshairVisible(bool visible)
+{
+    crosshairVisible_ = visible;
+    update();
+}
+
+void ImageViewer::setStarSelectionEnabled(bool enabled)
+{
+    starSelectionEnabled_ = enabled;
+    setCursor(enabled ? Qt::CrossCursor : Qt::ArrowCursor);
+}
+
+void ImageViewer::zoomTo(const QPointF &imagePoint, qreal scale)
+{
+    if (pixmap().isNull()) return;
+    fit_ = false;
+    scale_ = std::clamp(scale, qreal(0.01), qreal(32));
+    const QPointF imageCenter(pixmap().width() / 2.0, pixmap().height() / 2.0);
+    pan_ = (imageCenter - imagePoint) * scale_;
+    clampPan();
+    update();
+}
+
 void ImageViewer::clampPan()
 {
     const QSize size = pixmap().size();
@@ -80,6 +103,12 @@ void ImageViewer::paintEvent(QPaintEvent *event)
     const QSizeF size(image.width() * scale, image.height() * scale);
     const QPointF origin = QRectF(contentsRect()).center() + pan_ - QPointF(size.width() / 2, size.height() / 2);
     painter.drawPixmap(QRectF(origin, size), image, QRectF(image.rect()));
+    if (crosshairVisible_) {
+        painter.setPen(QPen(QColor(220, 180, 95, 180), 1));
+        const QPointF center = QRectF(contentsRect()).center();
+        painter.drawLine(center + QPointF(-12, 0), center + QPointF(12, 0));
+        painter.drawLine(center + QPointF(0, -12), center + QPointF(0, 12));
+    }
 }
 
 void ImageViewer::resizeEvent(QResizeEvent *event)
@@ -108,6 +137,16 @@ void ImageViewer::wheelEvent(QWheelEvent *event)
 
 void ImageViewer::mousePressEvent(QMouseEvent *event)
 {
+    if (starSelectionEnabled_ && event->button() == Qt::LeftButton && !pixmap().isNull()) {
+        const auto scale = zoomFactor();
+        const QSizeF size(pixmap().width() * scale, pixmap().height() * scale);
+        const QPointF origin = QRectF(contentsRect()).center() + pan_ - QPointF(size.width() / 2, size.height() / 2);
+        const QPointF point = (event->position() - origin) / scale;
+        if (point.x() >= 0 && point.y() >= 0 && point.x() < pixmap().width() && point.y() < pixmap().height())
+            emit starSelected(QPoint(int(point.x()), int(point.y())));
+        event->accept();
+        return;
+    }
     if (event->button() == Qt::LeftButton && !pixmap().isNull()) {
         dragging_ = true;
         dragPosition_ = event->position();

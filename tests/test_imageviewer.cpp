@@ -10,6 +10,7 @@ private slots:
     void fitAndActualPixelsPreserveOriginal();
     void wheelZoomAndFit();
     void panKeepsOriginal();
+    void starSelectionMapsDisplayedPixels();
 };
 
 void TestImageViewer::fitAndActualPixelsPreserveOriginal()
@@ -62,6 +63,25 @@ void TestImageViewer::panKeepsOriginal()
     QTest::mouseRelease(&viewer, Qt::LeftButton, Qt::NoModifier, QPoint(55, 55));
     QCOMPARE(viewer.pixmap().toImage(), source.toImage());
     QVERIFY(!viewer.isFitToWindow());
+}
+
+void TestImageViewer::starSelectionMapsDisplayedPixels()
+{
+    ImageViewer viewer;
+    viewer.resize(100, 100);
+    QPixmap source(200, 100);
+    source.fill(Qt::black);
+    viewer.setPixmap(source);
+    QSignalSpy selected(&viewer, &ImageViewer::starSelected);
+    viewer.setStarSelectionEnabled(true);
+    QTest::mouseClick(&viewer, Qt::LeftButton, Qt::NoModifier, QPoint(50, 50));
+    QCOMPARE(selected.size(), 1);
+    QCOMPARE(selected.first().first().toPoint(), QPoint(100, 50));
+    QTest::mouseClick(&viewer, Qt::LeftButton, Qt::NoModifier, QPoint(50, 5));
+    QCOMPARE(selected.size(), 1);
+    viewer.zoomTo(QPointF(100, 50), 2);
+    QCOMPARE(viewer.zoomFactor(), 2.0);
+    QCOMPARE(viewer.pixmap().toImage(), source.toImage());
 }
 
 QTEST_MAIN(TestImageViewer)

@@ -23,6 +23,43 @@ if(WIN32)
 endif()
 add_test(NAME capturesequence COMMAND test_capturesequence)
 
+add_executable(test_focusmeasurement test_focusmeasurement.cpp)
+target_link_libraries(test_focusmeasurement PRIVATE astrosony_core Qt6::Test)
+if(WIN32)
+    set_target_properties(test_focusmeasurement PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/focusmeasurement")
+    astrosony_deploy_qt(test_focusmeasurement)
+    if(ASTROSONY_SONY_SDK_ROOT)
+        astrosony_deploy_sony(test_focusmeasurement)
+    endif()
+endif()
+add_test(NAME focusmeasurement COMMAND test_focusmeasurement)
+
+add_executable(test_fitswriter test_fitswriter.cpp)
+target_link_libraries(test_fitswriter PRIVATE astrosony_core Qt6::Test)
+if(ASTROSONY_CFITSIO_INCLUDE_DIR AND ASTROSONY_CFITSIO_LIBRARY)
+    target_include_directories(test_fitswriter PRIVATE "${ASTROSONY_CFITSIO_INCLUDE_DIR}")
+    target_link_libraries(test_fitswriter PRIVATE "${ASTROSONY_CFITSIO_LIBRARY}")
+endif()
+if(WIN32)
+    set_target_properties(test_fitswriter PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fitswriter")
+    astrosony_deploy_qt(test_fitswriter)
+    if(ASTROSONY_SONY_SDK_ROOT)
+        astrosony_deploy_sony(test_fitswriter)
+    endif()
+endif()
+add_test(NAME fitswriter COMMAND test_fitswriter)
+
+add_executable(test_imageanalysis test_imageanalysis.cpp)
+target_link_libraries(test_imageanalysis PRIVATE astrosony_core Qt6::Test)
+if(WIN32)
+    set_target_properties(test_imageanalysis PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/imageanalysis")
+    astrosony_deploy_qt(test_imageanalysis)
+    if(ASTROSONY_SONY_SDK_ROOT)
+        astrosony_deploy_sony(test_imageanalysis)
+    endif()
+endif()
+add_test(NAME imageanalysis COMMAND test_imageanalysis)
+
 add_executable(test_bulbexposuretimer test_bulbexposuretimer.cpp ../src/core/bulbexposuretimer.h)
 target_include_directories(test_bulbexposuretimer PRIVATE ../src)
 target_link_libraries(test_bulbexposuretimer PRIVATE Qt6::Core Qt6::Test)
@@ -43,6 +80,17 @@ if(WIN32)
 endif()
 add_test(NAME imagepreview COMMAND test_imagepreview)
 
+add_executable(test_rawimageloader test_rawimageloader.cpp)
+target_link_libraries(test_rawimageloader PRIVATE astrosony_core Qt6::Test)
+if(WIN32)
+    set_target_properties(test_rawimageloader PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/rawimageloader")
+    astrosony_deploy_qt(test_rawimageloader)
+    if(ASTROSONY_SONY_SDK_ROOT)
+        astrosony_deploy_sony(test_rawimageloader)
+    endif()
+endif()
+add_test(NAME rawimageloader COMMAND test_rawimageloader)
+
 add_executable(test_sonypropertyvalues test_sonypropertyvalues.cpp
     ../src/core/sonypropertyvalues.cpp ../src/core/sonypropertyvalues.h)
 target_include_directories(test_sonypropertyvalues PRIVATE ../src)
@@ -58,7 +106,9 @@ add_executable(test_mainwindow
     test_mainwindow.cpp
     ../src/app/mainwindow.cpp
     ../src/app/mainwindow.h
-    ../src/app/imageviewer.cpp ../src/app/imageviewer.h)
+    ../src/app/imageviewer.cpp ../src/app/imageviewer.h
+    ../src/app/focuswidget.cpp ../src/app/focuswidget.h
+    ../src/app/inspectioncontrols.cpp ../src/app/inspectioncontrols.h)
 target_link_libraries(test_mainwindow PRIVATE astrosony_core Qt6::Widgets Qt6::Test)
 if(WIN32)
     set_target_properties(test_mainwindow PROPERTIES
@@ -114,10 +164,17 @@ if(WIN32 AND ASTROSONY_SONY_SDK_ROOT)
         test_sonywindow.cpp
         ../src/app/mainwindow.cpp ../src/app/mainwindow.h
         ../src/app/imageviewer.cpp ../src/app/imageviewer.h
+        ../src/app/focuswidget.cpp ../src/app/focuswidget.h
+        ../src/app/inspectioncontrols.cpp ../src/app/inspectioncontrols.h
         ../src/core/camerabackend.h
         ../src/core/simulatedcamera.cpp ../src/core/simulatedcamera.h
         ../src/core/capturesequence.cpp ../src/core/capturesequence.h
         ../src/core/imagepreview.cpp ../src/core/imagepreview.h
+        ../src/core/imageanalysis.cpp ../src/core/imageanalysis.h
+        ../src/core/focusmeasurement.cpp ../src/core/focusmeasurement.h
+        ../src/core/focusprocessor.cpp ../src/core/focusprocessor.h
+        ../src/core/fitswriter.cpp ../src/core/fitswriter.h
+        ../src/core/rawimageloader.cpp ../src/core/rawimageloader.h
         ../src/core/sonycamera.cpp ../src/core/sonycamera.h
         ../src/core/sonypropertyvalues.cpp ../src/core/sonypropertyvalues.h
         ../src/core/sonymedia.h ../src/core/sonymedia.cpp
@@ -125,6 +182,16 @@ if(WIN32 AND ASTROSONY_SONY_SDK_ROOT)
     target_include_directories(test_sonywindow PRIVATE ../src "${_sony_headers}")
     target_compile_definitions(test_sonywindow PRIVATE ASTROSONY_HAS_SONY_SDK=1)
     target_link_libraries(test_sonywindow PRIVATE fake_sony_sdk Qt6::Widgets Qt6::Test)
+    if(ASTROSONY_LIBRAW_INCLUDE_DIR AND ASTROSONY_LIBRAW_LIBRARY)
+        target_compile_definitions(test_sonywindow PRIVATE ASTROSONY_HAS_LIBRAW=1)
+        target_include_directories(test_sonywindow PRIVATE "${ASTROSONY_LIBRAW_INCLUDE_DIR}")
+        target_link_libraries(test_sonywindow PRIVATE "${ASTROSONY_LIBRAW_LIBRARY}")
+    endif()
+    if(ASTROSONY_CFITSIO_INCLUDE_DIR AND ASTROSONY_CFITSIO_LIBRARY)
+        target_compile_definitions(test_sonywindow PRIVATE ASTROSONY_HAS_CFITSIO=1)
+        target_include_directories(test_sonywindow PRIVATE "${ASTROSONY_CFITSIO_INCLUDE_DIR}")
+        target_link_libraries(test_sonywindow PRIVATE "${ASTROSONY_CFITSIO_LIBRARY}")
+    endif()
     set_target_properties(test_sonywindow PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/sonywindow")
     add_custom_command(TARGET test_sonywindow POST_BUILD
