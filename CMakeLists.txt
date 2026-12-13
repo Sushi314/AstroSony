@@ -27,17 +27,32 @@ target_link_libraries(astrosony_core PUBLIC Qt6::Core Qt6::Gui)
 # Neither the SDK nor its location belongs in the shared repository.
 set(ASTROSONY_SONY_SDK_ROOT "" CACHE PATH "Extracted Sony Camera Remote SDK SimpleCli directory")
 if(ASTROSONY_SONY_SDK_ROOT)
-    if(NOT WIN32)
-        message(FATAL_ERROR "This integration currently supports the Windows Sony SDK package only")
-    endif()
     set(_sony_headers "${ASTROSONY_SONY_SDK_ROOT}/app/CRSDK")
     set(_sony_runtime "${ASTROSONY_SONY_SDK_ROOT}/external/crsdk")
-    if(NOT EXISTS "${_sony_headers}/CameraRemote_SDK.h" OR
-       NOT EXISTS "${_sony_runtime}/Cr_Core.lib" OR
-       NOT EXISTS "${_sony_runtime}/Cr_Core.dll" OR
-       NOT EXISTS "${_sony_runtime}/CrAdapter/Cr_PTP_USB.dll" OR
-       NOT EXISTS "${_sony_runtime}/CrAdapter/libusb-1.0.dll")
+    if(NOT EXISTS "${_sony_headers}/CameraRemote_SDK.h")
         message(FATAL_ERROR "Sony SDK root must contain SimpleCli app/CRSDK and external/crsdk")
+    endif()
+    if(WIN32)
+        if(NOT EXISTS "${_sony_runtime}/Cr_Core.lib" OR
+           NOT EXISTS "${_sony_runtime}/Cr_Core.dll" OR
+           NOT EXISTS "${_sony_runtime}/CrAdapter/Cr_PTP_USB.dll" OR
+           NOT EXISTS "${_sony_runtime}/CrAdapter/libusb-1.0.dll")
+            message(FATAL_ERROR "Sony SDK root must contain the Windows x64 SimpleCli runtime")
+        endif()
+        set(_sony_core_library "${_sony_runtime}/Cr_Core.lib")
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+            message(FATAL_ERROR "The Linux Sony SDK integration currently targets x86-64 only")
+        endif()
+        # Do not accidentally link a globally installed, mismatched SDK.
+        find_library(_sony_core_library NAMES Cr_Core HINTS "${_sony_runtime}"
+                     NO_DEFAULT_PATH NO_CACHE)
+        if(NOT _sony_core_library OR NOT IS_DIRECTORY "${_sony_runtime}/CrAdapter")
+            message(FATAL_ERROR "Sony SDK root must contain the Linux x86-64 SimpleCli runtime and CrAdapter")
+        endif()
+        find_package(Threads REQUIRED)
+    else()
+        message(FATAL_ERROR "Sony SDK integration is supported on Windows and Linux x86-64")
     endif()
     target_sources(astrosony_core PRIVATE src/core/sonycamera.h src/core/sonycamera.cpp
         src/core/sonypropertyvalues.h src/core/sonypropertyvalues.cpp
@@ -45,7 +60,12 @@ if(ASTROSONY_SONY_SDK_ROOT)
         src/core/sonymediasession.h src/core/sonymediasession.cpp)
     target_include_directories(astrosony_core PRIVATE "${_sony_headers}")
     target_compile_definitions(astrosony_core PUBLIC ASTROSONY_HAS_SONY_SDK=1)
-    target_link_libraries(astrosony_core PUBLIC Qt6::Gui PRIVATE "${_sony_runtime}/Cr_Core.lib")
+    target_link_libraries(astrosony_core PUBLIC Qt6::Gui PRIVATE "${_sony_core_library}")
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # Match the official SimpleCli build's signed-char ABI expectation.
+        target_compile_options(astrosony_core PRIVATE -fsigned-char)
+        target_link_libraries(astrosony_core PRIVATE Threads::Threads)
+    endif()
 endif()
 
 add_executable(AstroSony WIN32
@@ -67,6 +87,22 @@ if(ASTROSONY_SONY_SDK_ROOT)
     target_link_libraries(astrosony_hardware_test PRIVATE astrosony_core Qt6::Core)
     set_target_properties(astrosony_hardware_test PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/hardware-test")
+endif()
+
+# The official Linux SimpleCli package places Cr_Core and CrAdapter alongside
+# each executable. Stage the locally supplied runtime into build directories;
+# this does not copy it into the source tree or a distributable package.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND ASTROSONY_SONY_SDK_ROOT)
+    function(astrosony_deploy_sony_linux target)
+        set_property(TARGET ${target} APPEND PROPERTY BUILD_RPATH "$ORIGIN")
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy_directory
+                "${_sony_runtime}" "$<TARGET_FILE_DIR:${target}>"
+            COMMENT "Staging locally supplied Sony Linux SDK runtime for ${target}"
+            VERBATIM)
+    endfunction()
+    astrosony_deploy_sony_linux(AstroSony)
+    astrosony_deploy_sony_linux(astrosony_hardware_test)
 endif()
 
 # Deploy the matching Qt runtime alongside each Windows executable so the

@@ -1,3 +1,4 @@
+#include "fake_sony_api.h"
 #include "app/mainwindow.h"
 #include "app/imageviewer.h"
 #include "app/style.h"
@@ -32,16 +33,16 @@
 #include <QWheelEvent>
 #include <QtTest>
 
-extern "C" __declspec(dllimport) void FakeReset();
-extern "C" __declspec(dllimport) void FakeConnected();
-extern "C" __declspec(dllimport) void FakeDisconnectedCode(unsigned int);
-extern "C" __declspec(dllimport) void FakeSetCameraPresent(bool);
-extern "C" __declspec(dllimport) int FakeConnectCount();
-extern "C" __declspec(dllimport) void FakeMediaImage(const unsigned char *, int);
-extern "C" __declspec(dllimport) int FakePropertyWrites();
-extern "C" __declspec(dllimport) void FakePropertyReset();
-extern "C" __declspec(dllimport) void FakeSwitchProperties(int, int);
-extern "C" __declspec(dllimport) void FakePropertyAccept(bool);
+extern "C" FAKE_SONY_API void FakeReset();
+extern "C" FAKE_SONY_API void FakeConnected();
+extern "C" FAKE_SONY_API void FakeDisconnectedCode(unsigned int);
+extern "C" FAKE_SONY_API void FakeSetCameraPresent(bool);
+extern "C" FAKE_SONY_API int FakeConnectCount();
+extern "C" FAKE_SONY_API void FakeMediaImage(const unsigned char *, int);
+extern "C" FAKE_SONY_API int FakePropertyWrites();
+extern "C" FAKE_SONY_API void FakePropertyReset();
+extern "C" FAKE_SONY_API void FakeSwitchProperties(int, int);
+extern "C" FAKE_SONY_API void FakePropertyAccept(bool);
 
 class SonyWindowTest : public QObject {
     Q_OBJECT

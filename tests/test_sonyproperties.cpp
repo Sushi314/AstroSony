@@ -1,3 +1,4 @@
+#include "fake_sony_api.h"
 #include "core/sonycamera.h"
 
 #include <QSignalSpy>
@@ -5,29 +6,29 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
-extern "C" __declspec(dllimport) void FakeReset();
-extern "C" __declspec(dllimport) void FakePropertyReset();
-extern "C" __declspec(dllimport) void FakePropertyAccept(bool);
-extern "C" __declspec(dllimport) void FakePropertyWritable(bool);
-extern "C" __declspec(dllimport) int FakePropertyWrites();
-extern "C" __declspec(dllimport) void FakePropertyGetError(bool);
-extern "C" __declspec(dllimport) void FakePropertyShutter(unsigned int);
-extern "C" __declspec(dllimport) void FakePropertyFileType(unsigned int);
-extern "C" __declspec(dllimport) void FakePropertyBulbTimer(int);
-extern "C" __declspec(dllimport) void FakePropertyBulbPrerequisites(int, int, int, int);
-extern "C" __declspec(dllimport) void FakePropertyBulbModes(int, int);
-extern "C" __declspec(dllimport) void FakeA7IVModel(bool);
-extern "C" __declspec(dllimport) int FakeMediaDown();
-extern "C" __declspec(dllimport) int FakeMediaUp();
-extern "C" __declspec(dllimport) int FakeCalls();
-extern "C" __declspec(dllimport) int FakeConnectCount();
-extern "C" __declspec(dllimport) int FakeDisconnectCount();
-extern "C" __declspec(dllimport) void FakeConnected();
-extern "C" __declspec(dllimport) void FakeDisconnected();
-extern "C" __declspec(dllimport) void FakeStorage(int, int, int);
-extern "C" __declspec(dllimport) void FakeLiveQuality(int, int, int);
-extern "C" __declspec(dllimport) int FakeLiveQualityValue();
-extern "C" __declspec(dllimport) void FakeCard(int, int, int);
+extern "C" FAKE_SONY_API void FakeReset();
+extern "C" FAKE_SONY_API void FakePropertyReset();
+extern "C" FAKE_SONY_API void FakePropertyAccept(bool);
+extern "C" FAKE_SONY_API void FakePropertyWritable(bool);
+extern "C" FAKE_SONY_API int FakePropertyWrites();
+extern "C" FAKE_SONY_API void FakePropertyGetError(bool);
+extern "C" FAKE_SONY_API void FakePropertyShutter(unsigned int);
+extern "C" FAKE_SONY_API void FakePropertyFileType(unsigned int);
+extern "C" FAKE_SONY_API void FakePropertyBulbTimer(int);
+extern "C" FAKE_SONY_API void FakePropertyBulbPrerequisites(int, int, int, int);
+extern "C" FAKE_SONY_API void FakePropertyBulbModes(int, int);
+extern "C" FAKE_SONY_API void FakeA7IVModel(bool);
+extern "C" FAKE_SONY_API int FakeMediaDown();
+extern "C" FAKE_SONY_API int FakeMediaUp();
+extern "C" FAKE_SONY_API int FakeCalls();
+extern "C" FAKE_SONY_API int FakeConnectCount();
+extern "C" FAKE_SONY_API int FakeDisconnectCount();
+extern "C" FAKE_SONY_API void FakeConnected();
+extern "C" FAKE_SONY_API void FakeDisconnected();
+extern "C" FAKE_SONY_API void FakeStorage(int, int, int);
+extern "C" FAKE_SONY_API void FakeLiveQuality(int, int, int);
+extern "C" FAKE_SONY_API int FakeLiveQualityValue();
+extern "C" FAKE_SONY_API void FakeCard(int, int, int);
 
 using namespace AstroSony;
 

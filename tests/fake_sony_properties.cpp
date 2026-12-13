@@ -1,3 +1,4 @@
+#include "fake_sony_api.h"
 // Test-only stand-in for the small subset of Sony property API used by AstroSony.
 #include <CameraRemote_SDK.h>
 #include <atomic>
@@ -19,26 +20,26 @@ std::atomic<bool> switchWritable{false};
 std::atomic<int> writes{0};
 }
 
-extern "C" __declspec(dllexport) void FakePropertyReset() { iso = 800; shutterValue = (1u << 16) | 125u; fileTypeValue = 0; bulbTimer = -1; exposureMode = shutterType = driveMode = longNr = silentMode = intervalMode = -1; focusMode = focusIndication = afWithShutter = afPriority = -1; s1Writes = s1Value = 0; storageValue = 1; storageWritable = storageChoices = 0; qualityValue = -1; qualityWritable = qualityChoices = 0; cardSlot = cardStatus = cardRemaining = -1; cardWriting1 = cardWriting2 = -1; accept = true; writable = true; getError = false; switchWritable = false; writes = 0; }
-extern "C" __declspec(dllexport) void FakeSwitchProperties(int focus, int format) { focusMode = focus; fileTypeValue = format; switchWritable = true; }
-extern "C" __declspec(dllexport) void FakeStorage(int value, int canWrite, int choices) { storageValue = value; storageWritable = canWrite; storageChoices = choices; }
-extern "C" __declspec(dllexport) void FakeLiveQuality(int value, int canWrite, int choices) { qualityValue = value; qualityWritable = canWrite; qualityChoices = choices; }
-extern "C" __declspec(dllexport) int FakeLiveQualityValue() { return qualityValue; }
-extern "C" __declspec(dllexport) void FakeCard(int slot, int status, int remaining) { cardSlot = slot; cardStatus = status; cardRemaining = remaining; }
-extern "C" __declspec(dllexport) void FakeCardWriting(int slot1, int slot2) { cardWriting1 = slot1; cardWriting2 = slot2; }
-extern "C" __declspec(dllexport) void FakeAutofocus(int mode, int enabled, int priority, int indication) { focusMode = mode; afWithShutter = enabled; afPriority = priority; focusIndication = indication; }
-extern "C" __declspec(dllexport) void FakeFocusIndication(int value) { focusIndication = value; }
-extern "C" __declspec(dllexport) int FakeS1Writes() { return s1Writes; }
-extern "C" __declspec(dllexport) int FakeS1Value() { return s1Value; }
-extern "C" __declspec(dllexport) void FakePropertyAccept(bool value) { accept = value; }
-extern "C" __declspec(dllexport) void FakePropertyWritable(bool value) { writable = value; }
-extern "C" __declspec(dllexport) int FakePropertyWrites() { return writes; }
-extern "C" __declspec(dllexport) void FakePropertyGetError(bool value) { getError = value; }
-extern "C" __declspec(dllexport) void FakePropertyShutter(CrInt32u value) { shutterValue = value; }
-extern "C" __declspec(dllexport) void FakePropertyFileType(CrInt32u value) { fileTypeValue = value; }
-extern "C" __declspec(dllexport) void FakePropertyBulbTimer(int value) { bulbTimer = value; }
-extern "C" __declspec(dllexport) void FakePropertyBulbPrerequisites(int exposure, int shutter, int drive, int nr) { exposureMode = exposure; shutterType = shutter; driveMode = drive; longNr = nr; }
-extern "C" __declspec(dllexport) void FakePropertyBulbModes(int silent, int interval) { silentMode = silent; intervalMode = interval; }
+extern "C" FAKE_SONY_API void FakePropertyReset() { iso = 800; shutterValue = (1u << 16) | 125u; fileTypeValue = 0; bulbTimer = -1; exposureMode = shutterType = driveMode = longNr = silentMode = intervalMode = -1; focusMode = focusIndication = afWithShutter = afPriority = -1; s1Writes = s1Value = 0; storageValue = 1; storageWritable = storageChoices = 0; qualityValue = -1; qualityWritable = qualityChoices = 0; cardSlot = cardStatus = cardRemaining = -1; cardWriting1 = cardWriting2 = -1; accept = true; writable = true; getError = false; switchWritable = false; writes = 0; }
+extern "C" FAKE_SONY_API void FakeSwitchProperties(int focus, int format) { focusMode = focus; fileTypeValue = format; switchWritable = true; }
+extern "C" FAKE_SONY_API void FakeStorage(int value, int canWrite, int choices) { storageValue = value; storageWritable = canWrite; storageChoices = choices; }
+extern "C" FAKE_SONY_API void FakeLiveQuality(int value, int canWrite, int choices) { qualityValue = value; qualityWritable = canWrite; qualityChoices = choices; }
+extern "C" FAKE_SONY_API int FakeLiveQualityValue() { return qualityValue; }
+extern "C" FAKE_SONY_API void FakeCard(int slot, int status, int remaining) { cardSlot = slot; cardStatus = status; cardRemaining = remaining; }
+extern "C" FAKE_SONY_API void FakeCardWriting(int slot1, int slot2) { cardWriting1 = slot1; cardWriting2 = slot2; }
+extern "C" FAKE_SONY_API void FakeAutofocus(int mode, int enabled, int priority, int indication) { focusMode = mode; afWithShutter = enabled; afPriority = priority; focusIndication = indication; }
+extern "C" FAKE_SONY_API void FakeFocusIndication(int value) { focusIndication = value; }
+extern "C" FAKE_SONY_API int FakeS1Writes() { return s1Writes; }
+extern "C" FAKE_SONY_API int FakeS1Value() { return s1Value; }
+extern "C" FAKE_SONY_API void FakePropertyAccept(bool value) { accept = value; }
+extern "C" FAKE_SONY_API void FakePropertyWritable(bool value) { writable = value; }
+extern "C" FAKE_SONY_API int FakePropertyWrites() { return writes; }
+extern "C" FAKE_SONY_API void FakePropertyGetError(bool value) { getError = value; }
+extern "C" FAKE_SONY_API void FakePropertyShutter(CrInt32u value) { shutterValue = value; }
+extern "C" FAKE_SONY_API void FakePropertyFileType(CrInt32u value) { fileTypeValue = value; }
+extern "C" FAKE_SONY_API void FakePropertyBulbTimer(int value) { bulbTimer = value; }
+extern "C" FAKE_SONY_API void FakePropertyBulbPrerequisites(int exposure, int shutter, int drive, int nr) { exposureMode = exposure; shutterType = shutter; driveMode = drive; longNr = nr; }
+extern "C" FAKE_SONY_API void FakePropertyBulbModes(int silent, int interval) { silentMode = silent; intervalMode = interval; }
 
 namespace SCRSDK {
 CrDeviceProperty::CrDeviceProperty() : code(0), valueType(CrDataType_Undefined), enableFlag(CrEnableValue_True),

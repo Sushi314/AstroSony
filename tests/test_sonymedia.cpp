@@ -1,3 +1,4 @@
+#include "fake_sony_api.h"
 #include "core/sonymedia.h"
 #include "core/sonymediasession.h"
 
@@ -10,24 +11,24 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
-extern "C" __declspec(dllimport) void FakeReset();
-extern "C" __declspec(dllimport) void FakeMediaImage(const unsigned char *, int);
-extern "C" __declspec(dllimport) void FakeMediaError(int);
-extern "C" __declspec(dllimport) void FakeMediaDownBehavior(int, int);
-extern "C" __declspec(dllimport) void FakeMediaUpError(int);
-extern "C" __declspec(dllimport) int FakeMediaDown();
-extern "C" __declspec(dllimport) int FakeMediaUp();
-extern "C" __declspec(dllimport) int FakeMediaSave();
-extern "C" __declspec(dllimport) int FakeMediaSaveNumber();
-extern "C" __declspec(dllimport) bool FakeMediaSaveAutomaticPrefix();
-extern "C" __declspec(dllimport) void FakePropertyReset();
-extern "C" __declspec(dllimport) void FakePropertyGetError(bool);
-extern "C" __declspec(dllimport) void FakeCard(int, int, int);
-extern "C" __declspec(dllimport) void FakeCardWriting(int, int);
-extern "C" __declspec(dllimport) void FakeAutofocus(int, int, int, int);
-extern "C" __declspec(dllimport) void FakeFocusIndication(int);
-extern "C" __declspec(dllimport) int FakeS1Writes();
-extern "C" __declspec(dllimport) int FakeS1Value();
+extern "C" FAKE_SONY_API void FakeReset();
+extern "C" FAKE_SONY_API void FakeMediaImage(const unsigned char *, int);
+extern "C" FAKE_SONY_API void FakeMediaError(int);
+extern "C" FAKE_SONY_API void FakeMediaDownBehavior(int, int);
+extern "C" FAKE_SONY_API void FakeMediaUpError(int);
+extern "C" FAKE_SONY_API int FakeMediaDown();
+extern "C" FAKE_SONY_API int FakeMediaUp();
+extern "C" FAKE_SONY_API int FakeMediaSave();
+extern "C" FAKE_SONY_API int FakeMediaSaveNumber();
+extern "C" FAKE_SONY_API bool FakeMediaSaveAutomaticPrefix();
+extern "C" FAKE_SONY_API void FakePropertyReset();
+extern "C" FAKE_SONY_API void FakePropertyGetError(bool);
+extern "C" FAKE_SONY_API void FakeCard(int, int, int);
+extern "C" FAKE_SONY_API void FakeCardWriting(int, int);
+extern "C" FAKE_SONY_API void FakeAutofocus(int, int, int, int);
+extern "C" FAKE_SONY_API void FakeFocusIndication(int);
+extern "C" FAKE_SONY_API int FakeS1Writes();
+extern "C" FAKE_SONY_API int FakeS1Value();
 
 static bool supplyTemporaryRaw(AstroSony::SonyMediaSession &session)
 {

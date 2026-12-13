@@ -1,3 +1,4 @@
+#include "fake_sony_api.h"
 // A deliberately small SDK stand-in. It is linked only into the lifecycle test
 // and never communicates with a camera.
 #include <CameraRemote_SDK.h>
@@ -79,7 +80,7 @@ private:
 };
 }
 
-extern "C" __declspec(dllexport) void FakeReset() {
+extern "C" FAKE_SONY_API void FakeReset() {
     std::lock_guard<std::mutex> guard(lock);
     callback = nullptr; calls = 0; initFails = false; connectFails = false; noCameras = false;
     enumCount = 0; connectCount = 0; disconnectCount = 0; releaseCount = 0;
@@ -92,61 +93,61 @@ extern "C" __declspec(dllexport) void FakeReset() {
     mediaSaveNumber = 0; mediaSaveAutomaticPrefix = false;
     mediaDownError = 0; mediaUpError = 0; mediaDownDelayMs = 0;
 }
-extern "C" __declspec(dllexport) void FakeA7IVModel(bool value) { a7ivModel = value; }
-extern "C" __declspec(dllexport) void FakeMediaImage(const unsigned char *data, int size) {
+extern "C" FAKE_SONY_API void FakeA7IVModel(bool value) { a7ivModel = value; }
+extern "C" FAKE_SONY_API void FakeMediaImage(const unsigned char *data, int size) {
     std::lock_guard<std::mutex> guard(lock);
     mediaImage.clear();
     if (data && size > 0) mediaImage.assign(data, data + size);
 }
-extern "C" __declspec(dllexport) void FakeMediaError(int error) { mediaError = error; }
-extern "C" __declspec(dllexport) void FakeMediaDownBehavior(int error, int delayMs) { mediaDownError = error; mediaDownDelayMs = delayMs; }
-extern "C" __declspec(dllexport) void FakeMediaUpError(int error) { mediaUpError = error; }
-extern "C" __declspec(dllexport) int FakeMediaDown() { return mediaDown; }
-extern "C" __declspec(dllexport) int FakeMediaUp() { return mediaUp; }
-extern "C" __declspec(dllexport) int FakeMediaSave() { return mediaSave; }
-extern "C" __declspec(dllexport) int FakeMediaSaveNumber() { return mediaSaveNumber; }
-extern "C" __declspec(dllexport) bool FakeMediaSaveAutomaticPrefix() { return mediaSaveAutomaticPrefix; }
-extern "C" __declspec(dllexport) void FakeSetInitFailure() { initFails = true; }
-extern "C" __declspec(dllexport) void FakeSetConnectFailure() { connectFails = true; }
-extern "C" __declspec(dllexport) void FakeSetNoCameras() { noCameras = true; }
-extern "C" __declspec(dllexport) void FakeSetCameraPresent(bool present) { noCameras = !present; }
-extern "C" __declspec(dllexport) void FakeSetOtherCamera(bool other) { otherCamera = other; }
-extern "C" __declspec(dllexport) void FakeSetDuplicateCamera(bool duplicate) { duplicateCamera = duplicate; }
-extern "C" __declspec(dllexport) void FakeSetConnectFails(bool fails) { connectFails = fails; }
-extern "C" __declspec(dllexport) void FakeSetLateConnectedOnRelease(bool late) { lateConnectedOnRelease = late; }
-extern "C" __declspec(dllexport) int FakeEnumCount() { return enumCount.load(); }
-extern "C" __declspec(dllexport) int FakeConnectCount() { return connectCount.load(); }
-extern "C" __declspec(dllexport) int FakeDisconnectCount() { return disconnectCount.load(); }
-extern "C" __declspec(dllexport) int FakeReleaseCount() { return releaseCount.load(); }
-extern "C" __declspec(dllexport) bool FakeReconnectEnabled() { return reconnectEnabled.load(); }
-extern "C" __declspec(dllexport) int FakeCalls() { return calls.load(); }
-extern "C" __declspec(dllexport) bool FakeSameReleaseThread() { std::lock_guard<std::mutex> guard(lock); return sameReleaseThread; }
-extern "C" __declspec(dllexport) void FakeConnected() {
+extern "C" FAKE_SONY_API void FakeMediaError(int error) { mediaError = error; }
+extern "C" FAKE_SONY_API void FakeMediaDownBehavior(int error, int delayMs) { mediaDownError = error; mediaDownDelayMs = delayMs; }
+extern "C" FAKE_SONY_API void FakeMediaUpError(int error) { mediaUpError = error; }
+extern "C" FAKE_SONY_API int FakeMediaDown() { return mediaDown; }
+extern "C" FAKE_SONY_API int FakeMediaUp() { return mediaUp; }
+extern "C" FAKE_SONY_API int FakeMediaSave() { return mediaSave; }
+extern "C" FAKE_SONY_API int FakeMediaSaveNumber() { return mediaSaveNumber; }
+extern "C" FAKE_SONY_API bool FakeMediaSaveAutomaticPrefix() { return mediaSaveAutomaticPrefix; }
+extern "C" FAKE_SONY_API void FakeSetInitFailure() { initFails = true; }
+extern "C" FAKE_SONY_API void FakeSetConnectFailure() { connectFails = true; }
+extern "C" FAKE_SONY_API void FakeSetNoCameras() { noCameras = true; }
+extern "C" FAKE_SONY_API void FakeSetCameraPresent(bool present) { noCameras = !present; }
+extern "C" FAKE_SONY_API void FakeSetOtherCamera(bool other) { otherCamera = other; }
+extern "C" FAKE_SONY_API void FakeSetDuplicateCamera(bool duplicate) { duplicateCamera = duplicate; }
+extern "C" FAKE_SONY_API void FakeSetConnectFails(bool fails) { connectFails = fails; }
+extern "C" FAKE_SONY_API void FakeSetLateConnectedOnRelease(bool late) { lateConnectedOnRelease = late; }
+extern "C" FAKE_SONY_API int FakeEnumCount() { return enumCount.load(); }
+extern "C" FAKE_SONY_API int FakeConnectCount() { return connectCount.load(); }
+extern "C" FAKE_SONY_API int FakeDisconnectCount() { return disconnectCount.load(); }
+extern "C" FAKE_SONY_API int FakeReleaseCount() { return releaseCount.load(); }
+extern "C" FAKE_SONY_API bool FakeReconnectEnabled() { return reconnectEnabled.load(); }
+extern "C" FAKE_SONY_API int FakeCalls() { return calls.load(); }
+extern "C" FAKE_SONY_API bool FakeSameReleaseThread() { std::lock_guard<std::mutex> guard(lock); return sameReleaseThread; }
+extern "C" FAKE_SONY_API void FakeConnected() {
     SCRSDK::IDeviceCallback *cb;
     { std::lock_guard<std::mutex> guard(lock); cb = callback; }
     if (cb) cb->OnConnected(static_cast<SCRSDK::DeviceConnectionVersioin>(0));
 }
-extern "C" __declspec(dllexport) void FakeDisconnected() {
+extern "C" FAKE_SONY_API void FakeDisconnected() {
     SCRSDK::IDeviceCallback *cb;
     { std::lock_guard<std::mutex> guard(lock); cb = callback; }
     if (cb) { calls.fetch_or(32); terminalCallback = true; cb->OnDisconnected(0); }
 }
-extern "C" __declspec(dllexport) void FakeDisconnectedCode(unsigned int code) {
+extern "C" FAKE_SONY_API void FakeDisconnectedCode(unsigned int code) {
     SCRSDK::IDeviceCallback *cb;
     { std::lock_guard<std::mutex> guard(lock); cb = callback; }
     if (cb) { calls.fetch_or(32); terminalCallback = true; cb->OnDisconnected(code); }
 }
-extern "C" __declspec(dllexport) void FakeError() {
+extern "C" FAKE_SONY_API void FakeError() {
     SCRSDK::IDeviceCallback *cb;
     { std::lock_guard<std::mutex> guard(lock); cb = callback; }
     if (cb) { terminalCallback = true; cb->OnError(SCRSDK::CrError_Generic_Unknown); }
 }
-extern "C" __declspec(dllexport) void FakeErrorCode(unsigned int code) {
+extern "C" FAKE_SONY_API void FakeErrorCode(unsigned int code) {
     SCRSDK::IDeviceCallback *cb;
     { std::lock_guard<std::mutex> guard(lock); cb = callback; }
     if (cb) { terminalCallback = true; cb->OnError(code); }
 }
-extern "C" __declspec(dllexport) void FakeWarningCode(unsigned int code) {
+extern "C" FAKE_SONY_API void FakeWarningCode(unsigned int code) {
     SCRSDK::IDeviceCallback *cb;
     { std::lock_guard<std::mutex> guard(lock); cb = callback; }
     if (cb) cb->OnWarning(code);

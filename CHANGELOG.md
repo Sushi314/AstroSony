@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Started a separate Debian 13 compatibility branch without changing the approved feature set. Added Linux x86-64 SDK selection, runtime staging, build/test scripts and fake-SDK portability. Windows Debug and Release each passed 13/13 CTest suites; Windows simulator-only Debug passed 9/9. Linux and Debian package verification remain blocked by the missing WSL/Debian environment and Linux SDK binaries.
+
 - Added Test Image as a frame type and brief hover guidance for each frame type. Test Image computer filenames use the `_TestImage` suffix.
 
 - Replaced native camera-only synchronization with a verified private temporary computer transfer for each camera-and-card capture. Added persistent host numbering for computer-only SDK filename resets, cross-format collision protection, and corrected toggle proportions. Added an explicitly invoked real-SDK hardware test utility with a per-directory 30-capture budget and setting restoration. A supervised A7 IV session used 27 captures across camera-only, computer-only and dual-destination modes, RAW/JPEG, a short BULB sequence, and reconnection. Card files were not independently read back. Windows Debug and Release passed 13/13 tests each; simulator-only Debug passed 9/9. See [TESTING](TESTING.md) for results and limits.

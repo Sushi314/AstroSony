@@ -94,10 +94,16 @@ add_test(NAME mainwindow COMMAND test_mainwindow)
 
 # Compile the real backend against the SDK declarations, but replace the SDK
 # binary with a test-only fake. This never accesses physical cameras.
-if(WIN32 AND ASTROSONY_SONY_SDK_ROOT)
+if((WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND ASTROSONY_SONY_SDK_ROOT)
     add_library(fake_sony_sdk SHARED fake_sony_sdk.cpp fake_sony_properties.cpp)
     target_include_directories(fake_sony_sdk PRIVATE "${_sony_headers}")
-    target_compile_definitions(fake_sony_sdk PRIVATE CR_SDK_EXPORTS UNICODE _UNICODE)
+    target_compile_definitions(fake_sony_sdk PRIVATE CR_SDK_EXPORTS)
+    if(WIN32)
+        target_compile_definitions(fake_sony_sdk PRIVATE UNICODE _UNICODE)
+    else()
+        find_package(Threads REQUIRED)
+        target_link_libraries(fake_sony_sdk PRIVATE Threads::Threads)
+    endif()
     set_target_properties(fake_sony_sdk PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/sony")
 
@@ -113,7 +119,9 @@ if(WIN32 AND ASTROSONY_SONY_SDK_ROOT)
     target_link_libraries(test_sonycamera PRIVATE fake_sony_sdk Qt6::Core Qt6::Gui Qt6::Test)
     set_target_properties(test_sonycamera PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/sony")
-    astrosony_deploy_qt(test_sonycamera)
+    if(WIN32)
+        astrosony_deploy_qt(test_sonycamera)
+    endif()
     add_test(NAME sonycamera_fake COMMAND test_sonycamera)
 
     add_executable(test_sonyproperties test_sonyproperties.cpp
@@ -125,10 +133,12 @@ if(WIN32 AND ASTROSONY_SONY_SDK_ROOT)
     target_link_libraries(test_sonyproperties PRIVATE fake_sony_sdk Qt6::Gui Qt6::Test)
     set_target_properties(test_sonyproperties PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/sonyproperties")
-    add_custom_command(TARGET test_sonyproperties POST_BUILD
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:fake_sony_sdk>" "$<TARGET_FILE_DIR:test_sonyproperties>"
-        VERBATIM)
-    astrosony_deploy_qt(test_sonyproperties)
+    if(WIN32)
+        add_custom_command(TARGET test_sonyproperties POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:fake_sony_sdk>" "$<TARGET_FILE_DIR:test_sonyproperties>"
+            VERBATIM)
+        astrosony_deploy_qt(test_sonyproperties)
+    endif()
     add_test(NAME sonyproperties_fake COMMAND test_sonyproperties)
 
     # Exercise the window against the same fake SDK, never the real hardware.
@@ -151,10 +161,12 @@ if(WIN32 AND ASTROSONY_SONY_SDK_ROOT)
     target_link_libraries(test_sonywindow PRIVATE fake_sony_sdk Qt6::Widgets Qt6::Test)
     set_target_properties(test_sonywindow PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/sonywindow")
-    add_custom_command(TARGET test_sonywindow POST_BUILD
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:fake_sony_sdk>" "$<TARGET_FILE_DIR:test_sonywindow>"
-        VERBATIM)
-    astrosony_deploy_qt(test_sonywindow)
+    if(WIN32)
+        add_custom_command(TARGET test_sonywindow POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:fake_sony_sdk>" "$<TARGET_FILE_DIR:test_sonywindow>"
+            VERBATIM)
+        astrosony_deploy_qt(test_sonywindow)
+    endif()
     add_test(NAME sonywindow_fake COMMAND test_sonywindow)
 
     add_executable(test_sonymedia test_sonymedia.cpp
@@ -164,10 +176,12 @@ if(WIN32 AND ASTROSONY_SONY_SDK_ROOT)
     target_link_libraries(test_sonymedia PRIVATE fake_sony_sdk Qt6::Gui Qt6::Test)
     set_target_properties(test_sonymedia PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/sonymedia")
-    add_custom_command(TARGET test_sonymedia POST_BUILD
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:fake_sony_sdk>" "$<TARGET_FILE_DIR:test_sonymedia>"
-        VERBATIM)
-    astrosony_deploy_qt(test_sonymedia)
+    if(WIN32)
+        add_custom_command(TARGET test_sonymedia POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:fake_sony_sdk>" "$<TARGET_FILE_DIR:test_sonymedia>"
+            VERBATIM)
+        astrosony_deploy_qt(test_sonymedia)
+    endif()
     add_test(NAME sonymedia_fake COMMAND test_sonymedia)
 endif()
 

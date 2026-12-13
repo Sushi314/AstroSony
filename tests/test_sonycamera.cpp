@@ -1,3 +1,4 @@
+#include "fake_sony_api.h"
 #include "core/sonycamera.h"
 #include <CameraRemote_SDK.h>
 
@@ -5,35 +6,35 @@
 #include <QtTest>
 #include <thread>
 
-extern "C" __declspec(dllimport) void FakeReset();
-extern "C" __declspec(dllimport) void FakeSetInitFailure();
-extern "C" __declspec(dllimport) void FakeSetConnectFailure();
-extern "C" __declspec(dllimport) void FakeSetNoCameras();
-extern "C" __declspec(dllimport) int FakeCalls();
-extern "C" __declspec(dllimport) bool FakeSameReleaseThread();
-extern "C" __declspec(dllimport) void FakeConnected();
-extern "C" __declspec(dllimport) void FakeDisconnected();
-extern "C" __declspec(dllimport) void FakeError();
-extern "C" __declspec(dllimport) void FakeSetCameraPresent(bool);
-extern "C" __declspec(dllimport) void FakeSetOtherCamera(bool);
-extern "C" __declspec(dllimport) void FakeSetDuplicateCamera(bool);
-extern "C" __declspec(dllimport) void FakeSetLateConnectedOnRelease(bool);
-extern "C" __declspec(dllimport) int FakeEnumCount();
-extern "C" __declspec(dllimport) int FakeConnectCount();
-extern "C" __declspec(dllimport) int FakeDisconnectCount();
-extern "C" __declspec(dllimport) int FakeReleaseCount();
-extern "C" __declspec(dllimport) bool FakeReconnectEnabled();
-extern "C" __declspec(dllimport) void FakeDisconnectedCode(unsigned int);
-extern "C" __declspec(dllimport) void FakeErrorCode(unsigned int);
-extern "C" __declspec(dllimport) void FakeWarningCode(unsigned int);
-extern "C" __declspec(dllimport) void FakePropertyReset();
-extern "C" __declspec(dllimport) void FakePropertyFileType(unsigned int);
-extern "C" __declspec(dllimport) void FakeStorage(int, int, int);
-extern "C" __declspec(dllimport) void FakeAutofocus(int, int, int, int);
-extern "C" __declspec(dllimport) int FakeS1Writes();
-extern "C" __declspec(dllimport) int FakeMediaDown();
-extern "C" __declspec(dllimport) int FakeMediaUp();
-extern "C" __declspec(dllimport) int FakeMediaSave();
+extern "C" FAKE_SONY_API void FakeReset();
+extern "C" FAKE_SONY_API void FakeSetInitFailure();
+extern "C" FAKE_SONY_API void FakeSetConnectFailure();
+extern "C" FAKE_SONY_API void FakeSetNoCameras();
+extern "C" FAKE_SONY_API int FakeCalls();
+extern "C" FAKE_SONY_API bool FakeSameReleaseThread();
+extern "C" FAKE_SONY_API void FakeConnected();
+extern "C" FAKE_SONY_API void FakeDisconnected();
+extern "C" FAKE_SONY_API void FakeError();
+extern "C" FAKE_SONY_API void FakeSetCameraPresent(bool);
+extern "C" FAKE_SONY_API void FakeSetOtherCamera(bool);
+extern "C" FAKE_SONY_API void FakeSetDuplicateCamera(bool);
+extern "C" FAKE_SONY_API void FakeSetLateConnectedOnRelease(bool);
+extern "C" FAKE_SONY_API int FakeEnumCount();
+extern "C" FAKE_SONY_API int FakeConnectCount();
+extern "C" FAKE_SONY_API int FakeDisconnectCount();
+extern "C" FAKE_SONY_API int FakeReleaseCount();
+extern "C" FAKE_SONY_API bool FakeReconnectEnabled();
+extern "C" FAKE_SONY_API void FakeDisconnectedCode(unsigned int);
+extern "C" FAKE_SONY_API void FakeErrorCode(unsigned int);
+extern "C" FAKE_SONY_API void FakeWarningCode(unsigned int);
+extern "C" FAKE_SONY_API void FakePropertyReset();
+extern "C" FAKE_SONY_API void FakePropertyFileType(unsigned int);
+extern "C" FAKE_SONY_API void FakeStorage(int, int, int);
+extern "C" FAKE_SONY_API void FakeAutofocus(int, int, int, int);
+extern "C" FAKE_SONY_API int FakeS1Writes();
+extern "C" FAKE_SONY_API int FakeMediaDown();
+extern "C" FAKE_SONY_API int FakeMediaUp();
+extern "C" FAKE_SONY_API int FakeMediaSave();
 
 using namespace AstroSony;
 
