@@ -26,6 +26,7 @@ extern "C" __declspec(dllimport) void FakeConnected();
 extern "C" __declspec(dllimport) void FakeDisconnected();
 extern "C" __declspec(dllimport) void FakeStorage(int, int, int);
 extern "C" __declspec(dllimport) void FakeLiveQuality(int, int, int);
+extern "C" __declspec(dllimport) int FakeLiveQualityValue();
 extern "C" __declspec(dllimport) void FakeCard(int, int, int);
 
 using namespace AstroSony;
@@ -129,22 +130,22 @@ void SonyPropertiesTest::liveQualityCapabilities()
     QVERIFY(findProperty(settings, QStringLiteral("liveViewQuality")).id.isEmpty());
     FakeLiveQuality(0, 1, 1); refresh();
     QVERIFY(findProperty(settings, QStringLiteral("liveViewQuality")).id.isEmpty());
-    FakeLiveQuality(0, 1, 3); refresh();
-    const auto quality = findProperty(settings, QStringLiteral("liveViewQuality"));
-    QVERIFY(quality.writable);
-    QCOMPARE(quality.value, QStringLiteral("Low"));
-    QCOMPARE(quality.choices, (QStringList{QStringLiteral("Low"), QStringLiteral("High")}));
     const int initialWrites = FakePropertyWrites();
-    camera.startLiveView();
-    QTRY_COMPARE(FakePropertyWrites(), initialWrites + 1);
-    QTRY_COMPARE(findProperty(settings, QStringLiteral("liveViewQuality")).value, QStringLiteral("High"));
-    camera.stopLiveView();
-    camera.setProperty(QStringLiteral("liveViewQuality"), QStringLiteral("Low"));
-    QTRY_COMPARE(FakePropertyWrites(), initialWrites + 2);
-    QTRY_COMPARE(findProperty(settings, QStringLiteral("liveViewQuality")).value, QStringLiteral("Low"));
+    // Start while the quality property is unavailable; no selector is exposed.
+    FakeLiveQuality(-1, 0, 0); refresh();
     camera.startLiveView();
     QTest::qWait(100);
-    QCOMPARE(FakePropertyWrites(), initialWrites + 2); // Respect explicit user choice.
+    QCOMPARE(FakePropertyWrites(), initialWrites);
+    // A later property refresh retries and applies the highest supported value.
+    FakeLiveQuality(0, 1, 3); refresh();
+    QTRY_COMPARE(FakePropertyWrites(), initialWrites + 1);
+    QTRY_COMPARE(FakeLiveQualityValue(), 1);
+    QVERIFY(findProperty(settings, QStringLiteral("liveViewQuality")).id.isEmpty());
+    camera.stopLiveView();
+    FakeLiveQuality(0, 1, 3);
+    camera.startLiveView();
+    QTRY_COMPARE_WITH_TIMEOUT(FakePropertyWrites(), initialWrites + 2, 7000);
+    QCOMPARE(FakeLiveQualityValue(), 1);
     camera.stopLiveView();
     camera.disconnectCamera(); QTRY_VERIFY(FakeCalls() & 8); FakeDisconnected();
 }

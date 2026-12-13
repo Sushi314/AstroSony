@@ -40,6 +40,7 @@ private:
     void updateSelection();
     void updateConnectionControls();
     bool sonyCaptureReady() const;
+    void armSonyLiveViewTimeout();
     void finishSonyShutdown(bool clean);
     void displayImage();
     void log(const QString &message);
@@ -64,7 +65,7 @@ private:
     QSpinBox *bulbDuration_;
     QSpinBox *frameCount_;
     QSpinBox *interval_;
-    QComboBox *captureMode_;
+    QWidget *captureMode_;
     QComboBox *frameType_;
     QComboBox *storageDestination_;
     QFormLayout *sonyAcquisitionLayout_;
@@ -97,8 +98,10 @@ private:
     bool historyLoading_ = false;
     bool inspectingHistory_ = false;
     QMap<QString, QComboBox *> propertyControls_;
+    QMap<QString, QWidget *> segmentedPropertyControls_;
     QMap<QString, QLabel *> propertyValues_;
     QMap<QString, QString> confirmedPropertyValues_;
+    QMap<QString, QString> pendingSegmentValues_;
     QMap<QString, bool> propertySelectable_;
     QStringList propertySchema_;
     QPixmap image_;
@@ -111,6 +114,8 @@ private:
     bool sonyReconnecting_ = false;
     bool sonyCancelPending_ = false;
     bool sonyLiveRequested_ = false;
+    bool sonyLiveConfirmed_ = false;
+    quint64 sonyLiveGeneration_ = 0;
     bool sonyCapturePending_ = false;
     quint64 sonyConnectionAttempt_ = 0;
     QString saveDirectory_;

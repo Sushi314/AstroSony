@@ -122,12 +122,14 @@ class SonyWorker final : public QObject {
 public:
     SonyWorker(int retryMs, int connectionTimeoutMs, int disconnectTimeoutMs)
         : retryMs_(qMax(1, retryMs)), connectionTimeoutMs_(qMax(1, connectionTimeoutMs)),
-          disconnectTimeoutMs_(qMax(1, disconnectTimeoutMs)), timer_(new QTimer(this)), propertyTimer_(new QTimer(this)), media_(new SonyMediaSession(this))
+          disconnectTimeoutMs_(qMax(1, disconnectTimeoutMs)), timer_(new QTimer(this)), propertyTimer_(new QTimer(this)), qualityRetryTimer_(new QTimer(this)), media_(new SonyMediaSession(this))
     {
         timer_->setSingleShot(true);
         connect(timer_, &QTimer::timeout, this, &SonyWorker::timeout);
         propertyTimer_->setSingleShot(true);
         connect(propertyTimer_, &QTimer::timeout, this, &SonyWorker::refreshProperties);
+        qualityRetryTimer_->setSingleShot(true);
+        connect(qualityRetryTimer_, &QTimer::timeout, this, &SonyWorker::refreshProperties);
         connect(media_, &SonyMediaSession::frameReady, this, [this](const QImage &image) {
             if (frameCount_++ == 0) emit diagnosticMessage(QStringLiteral("Live view source: %1 × %2 pixels.").arg(image.width()).arg(image.height()));
             if (frameTimer_.isValid() && frameTimer_.elapsed() >= 5000) {
@@ -219,7 +221,6 @@ public:
 
     void setProperty(const QString &id, const QString &value)
     {
-        if (id == QStringLiteral("liveViewQuality")) qualityPreferenceAttempted_ = true;
         if (state_ != State::Connected || !handle_) {
             emit errorOccurred(QStringLiteral("Sony camera is not connected."));
             return;
@@ -291,22 +292,17 @@ public:
             emit errorOccurred(QStringLiteral("Live view cannot be started during a timed BULB exposure."));
             return;
         }
-        if (!qualityPreferenceAttempted_ && pendingProperty_.isEmpty()) {
-            qualityPreferenceAttempted_ = true;
-            refreshProperties();
-            if (qualityWritable_ && qualityChoices_.contains(QStringLiteral("High")) && qualityCurrent_ != QStringLiteral("High"))
-                setProperty(QStringLiteral("liveViewQuality"), QStringLiteral("High"));
-        }
+        wantsLiveView_ = true;
+        refreshProperties();
         emit diagnosticMessage(QStringLiteral("Live view quality: %1; available: %2; %3.")
             .arg(qualityCurrent_.isEmpty() ? QStringLiteral("unavailable") : qualityCurrent_,
                  qualityChoices_.isEmpty() ? QStringLiteral("not reported") : qualityChoices_.join(QStringLiteral(", ")),
                  qualityWritable_ ? QStringLiteral("writable") : QStringLiteral("read-only or unavailable")));
         frameCount_ = 0;
         frameTimer_.start();
-        wantsLiveView_ = true;
         media_->startLiveView(handle_);
     }
-    void stopLiveView() { wantsLiveView_ = false; media_->stopLiveView(); }
+    void stopLiveView() { wantsLiveView_ = false; qualityRetryTimer_->stop(); media_->stopLiveView(); }
     void acknowledgeLiveViewFrame() { media_->acknowledgeFrame(); }
     void captureToDirectory(const QString &directory, int bulbSeconds, CaptureFrameType frameType)
     {
@@ -352,8 +348,10 @@ public:
             reject(QStringLiteral("Camera save destination is unavailable. Check the camera connection and save settings."));
         } else if (cardRequired_ && !cardProblem_.isEmpty()) {
             reject(cardProblem_);
-        } else if (!hostTransferEnabled_) {
-            reject(QStringLiteral("Camera-only capture is unavailable: the Sony SDK does not confirm that this specific image was written to the memory card. Select Computer only to capture, or use the camera shutter to save directly to the card."));
+        } else if (cardRequired_ && driveKnown_ && drive_ != SCRSDK::CrDrive_Single) {
+            reject(QStringLiteral("Set the camera drive mode to Single Shooting before a card capture, so each capture produces one completion event."));
+        } else if (cardRequired_ && intervalKnown_ && interval_ != SCRSDK::CrIntervalRecMode_OFF) {
+            reject(QStringLiteral("Turn off the camera's own interval shooting before a card capture."));
         } else {
             QStringList expected;
             if (fileTypeKnown_ && fileType_ == SCRSDK::CrFileType_Jpeg) expected = {QStringLiteral("jpg")};
@@ -518,9 +516,8 @@ private:
                         qualityCurrent_ = SonyPropertyValues::format(definition.kind, property.GetCurrentValue());
                         qualityChoices_ = choices;
                         qualityWritable_ = writable;
-                        // A fixed or read-only quality is still logged, but is
-                        // not useful as an interactive setting in the sidebar.
-                        if (!writable || choices.size() < 2) break;
+                        if (id == pendingProperty_ && property.GetCurrentValue() == pendingValue_) confirmed = true;
+                        break; // Quality is automatic and is not exposed as a control.
                     }
                     updated.append({id, QString::fromLatin1(definition.label),
                                     SonyPropertyValues::format(definition.kind, property.GetCurrentValue()), choices, writable});
@@ -550,6 +547,33 @@ private:
                 pendingProperty_.clear();
             } else propertyTimer_->start(500);
         }
+        scheduleLiveViewQuality();
+    }
+
+    void scheduleLiveViewQuality()
+    {
+        if (!wantsLiveView_ || state_ != State::Connected || !handle_ || shuttingDown_) return;
+        if (capturePending_ || !pendingProperty_.isEmpty() || qualityCurrent_.isEmpty()) {
+            if (!qualityRetryTimer_->isActive()) qualityRetryTimer_->start(5000);
+            return;
+        }
+        if (!qualityWritable_ || !qualityChoices_.contains(QStringLiteral("High")) || qualityCurrent_ == QLatin1String("High")) {
+            qualityRetryTimer_->stop();
+            return;
+        }
+        if (qualityRequestScheduled_) return;
+        const auto elapsed = qualityAttemptClock_.isValid() ? qualityAttemptClock_.elapsed() : 5000;
+        if (elapsed < 5000) {
+            if (!qualityRetryTimer_->isActive()) qualityRetryTimer_->start(int(5000 - elapsed));
+            return;
+        }
+        qualityRequestScheduled_ = true;
+        QTimer::singleShot(0, this, [this] {
+            qualityRequestScheduled_ = false;
+            if (!wantsLiveView_ || state_ != State::Connected || capturePending_ || !pendingProperty_.isEmpty()) return;
+            qualityAttemptClock_.start();
+            setProperty(QStringLiteral("liveViewQuality"), QStringLiteral("High"));
+        });
     }
     void transition(State next)
     {
@@ -816,6 +840,7 @@ private:
     int disconnectTimeoutMs_;
     QTimer *timer_;
     QTimer *propertyTimer_;
+    QTimer *qualityRetryTimer_;
     SonyMediaSession *media_;
     bool wantsLiveView_ = false;
     bool shutterKnown_ = false;
@@ -828,7 +853,8 @@ private:
     bool hostTransferEnabled_ = false;
     bool destinationKnown_ = false, cardRequired_ = false;
     QString cardProblem_;
-    bool qualityPreferenceAttempted_ = false, qualityWritable_ = false;
+    bool qualityWritable_ = false, qualityRequestScheduled_ = false;
+    QElapsedTimer qualityAttemptClock_;
     QString qualityCurrent_;
     QStringList qualityChoices_;
     QElapsedTimer frameTimer_;

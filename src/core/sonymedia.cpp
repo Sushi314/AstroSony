@@ -62,6 +62,8 @@ Result setSaveDirectory(SCRSDK::CrDeviceHandle handle, const QString &directory)
         result.problem = QStringLiteral("The save directory does not exist or is not writable.");
         return result;
     }
+    // SDK 2.02 Auto Mode: a non-null empty prefix and -1 use the camera's
+    // naming settings. Never supply an application-maintained counter.
 #ifdef _WIN32
     std::wstring path = QDir::toNativeSeparators(info.absoluteFilePath()).toStdWString();
     std::wstring prefix;

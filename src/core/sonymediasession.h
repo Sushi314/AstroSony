@@ -60,6 +60,7 @@ private:
     void reportError(const SonyMedia::Result &result);
     bool organizeCompletedFiles();
     void finishIfTransfersComplete();
+    void pollCardWriting();
     void handleReleaseFailure();
     void finishBulb(bool cancelled);
     void reportStagedFiles();
@@ -73,11 +74,15 @@ private:
     QTimer shutterTimer_;
     QTimer captureTimer_;
     QTimer autofocusTimer_;
+    QTimer cardWritingTimer_;
     QElapsedTimer autofocusClock_;
     BulbExposureTimer bulbTimer_;
     QElapsedTimer bulbExposureClock_;
+    QElapsedTimer captureCommandClock_;
+    qint64 earliestCaptureEventMs_ = 0;
     SCRSDK::CrDeviceHandle handle_ = 0;
     SCRSDK::CrDeviceHandle pressedHandle_ = 0;
+    SCRSDK::CrDeviceHandle captureHandle_ = 0;
     QStringList transferDirectories_;
     QString pendingDirectory_;
     QString pendingDestination_;
@@ -96,6 +101,9 @@ private:
     bool cameraOnly_ = false;
     bool cardRequired_ = false;
     bool cardCaptured_ = false;
+    bool cardReady_ = false;
+    bool cardWaitReported_ = false;
+    bool cardWritingKnown_[2] = {};
     CaptureFrameType pendingFrameType_ = CaptureFrameType::Light;
     SCRSDK::CrDeviceHandle autofocusHandle_ = 0;
     SCRSDK::CrDataType autofocusPropertyType_ = SCRSDK::CrDataType_UInt16;

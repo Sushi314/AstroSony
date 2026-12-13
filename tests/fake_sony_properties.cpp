@@ -13,14 +13,19 @@ std::atomic<int> focusMode{-1}, focusIndication{-1}, afWithShutter{-1}, afPriori
 std::atomic<int> storageValue{1}, storageWritable{0}, storageChoices{0};
 std::atomic<int> qualityValue{-1}, qualityWritable{0}, qualityChoices{0};
 std::atomic<int> cardSlot{-1}, cardStatus{-1}, cardRemaining{-1};
+std::atomic<int> cardWriting1{-1}, cardWriting2{-1}; // -1 absent, -2 unreadable
 std::atomic<bool> accept{true}, writable{true}, getError{false};
+std::atomic<bool> switchWritable{false};
 std::atomic<int> writes{0};
 }
 
-extern "C" __declspec(dllexport) void FakePropertyReset() { iso = 800; shutterValue = (1u << 16) | 125u; fileTypeValue = 0; bulbTimer = -1; exposureMode = shutterType = driveMode = longNr = silentMode = intervalMode = -1; focusMode = focusIndication = afWithShutter = afPriority = -1; s1Writes = s1Value = 0; storageValue = 1; storageWritable = storageChoices = 0; qualityValue = -1; qualityWritable = qualityChoices = 0; cardSlot = cardStatus = cardRemaining = -1; accept = true; writable = true; getError = false; writes = 0; }
+extern "C" __declspec(dllexport) void FakePropertyReset() { iso = 800; shutterValue = (1u << 16) | 125u; fileTypeValue = 0; bulbTimer = -1; exposureMode = shutterType = driveMode = longNr = silentMode = intervalMode = -1; focusMode = focusIndication = afWithShutter = afPriority = -1; s1Writes = s1Value = 0; storageValue = 1; storageWritable = storageChoices = 0; qualityValue = -1; qualityWritable = qualityChoices = 0; cardSlot = cardStatus = cardRemaining = -1; cardWriting1 = cardWriting2 = -1; accept = true; writable = true; getError = false; switchWritable = false; writes = 0; }
+extern "C" __declspec(dllexport) void FakeSwitchProperties(int focus, int format) { focusMode = focus; fileTypeValue = format; switchWritable = true; }
 extern "C" __declspec(dllexport) void FakeStorage(int value, int canWrite, int choices) { storageValue = value; storageWritable = canWrite; storageChoices = choices; }
 extern "C" __declspec(dllexport) void FakeLiveQuality(int value, int canWrite, int choices) { qualityValue = value; qualityWritable = canWrite; qualityChoices = choices; }
+extern "C" __declspec(dllexport) int FakeLiveQualityValue() { return qualityValue; }
 extern "C" __declspec(dllexport) void FakeCard(int slot, int status, int remaining) { cardSlot = slot; cardStatus = status; cardRemaining = remaining; }
+extern "C" __declspec(dllexport) void FakeCardWriting(int slot1, int slot2) { cardWriting1 = slot1; cardWriting2 = slot2; }
 extern "C" __declspec(dllexport) void FakeAutofocus(int mode, int enabled, int priority, int indication) { focusMode = mode; afWithShutter = enabled; afPriority = priority; focusIndication = indication; }
 extern "C" __declspec(dllexport) void FakeFocusIndication(int value) { focusIndication = value; }
 extern "C" __declspec(dllexport) int FakeS1Writes() { return s1Writes; }
@@ -58,7 +63,7 @@ CrError GetDeviceProperties(CrDeviceHandle, CrDeviceProperty **properties, CrInt
 {
     if (getError) { *properties = nullptr; *count = 0; return CrError_Generic_Unknown; }
     const int timerValue = bulbTimer.load();
-    *count = 5 + (timerValue != -1) + (exposureMode >= 0) + (shutterType >= 0) + (driveMode >= 0) + (longNr >= 0) + (silentMode >= 0) + (intervalMode >= 0) + (focusMode >= 0) + (focusIndication >= 0) + (afWithShutter >= 0) + 2 * (afPriority >= 0) + (focusMode >= 0) + (qualityValue >= 0) + (cardSlot >= 0) + (cardSlot >= 0 && cardStatus >= 0) + (cardSlot >= 0 && cardRemaining >= 0);
+    *count = 5 + (timerValue != -1) + (exposureMode >= 0) + (shutterType >= 0) + (driveMode >= 0) + (longNr >= 0) + (silentMode >= 0) + (intervalMode >= 0) + (focusMode >= 0) + (focusIndication >= 0) + (afWithShutter >= 0) + 2 * (afPriority >= 0) + (focusMode >= 0) + (qualityValue >= 0) + (cardSlot >= 0) + (cardSlot >= 0 && cardStatus >= 0) + (cardSlot >= 0 && cardRemaining >= 0) + (cardWriting1 != -1) + (cardWriting2 != -1);
     *properties = new CrDeviceProperty[*count];
     auto &sensitivity = (*properties)[0];
     sensitivity.SetCode(CrDeviceProperty_IsoSensitivity);
@@ -89,6 +94,11 @@ CrError GetDeviceProperties(CrDeviceHandle, CrDeviceProperty **properties, CrInt
     auto &fileType = (*properties)[4];
     fileType.SetCode(CrDeviceProperty_FileType); fileType.SetValueType(CrDataType_UInt16);
     fileType.SetCurrentValue(fileTypeValue);
+    if (switchWritable) {
+        CrInt16u options[] = {1, 2, 3, 5};
+        fileType.SetValueSize(sizeof options);
+        fileType.SetValues(reinterpret_cast<CrInt8u *>(options));
+    }
     int next = 5;
     if (timerValue != -1) {
         auto &timer = (*properties)[next++];
@@ -110,7 +120,17 @@ CrError GetDeviceProperties(CrDeviceHandle, CrDeviceProperty **properties, CrInt
     add(CrDeviceProperty_LongExposureNR, longNr);
     add(CrDeviceProperty_SilentMode, silentMode);
     add(CrDeviceProperty_Interval_Rec_Mode, intervalMode);
-    add(CrDeviceProperty_FocusMode, focusMode);
+    if (focusMode >= 0) {
+        auto &focus = (*properties)[next++];
+        focus.SetCode(CrDeviceProperty_FocusMode); focus.SetValueType(CrDataType_UInt32);
+        focus.SetCurrentValue(focusMode);
+        focus.SetPropertyEnableFlag(switchWritable ? CrEnableValue_True : CrEnableValue_DisplayOnly);
+        if (switchWritable) {
+            CrInt32u options[] = {1, 2, 3};
+            focus.SetValueSize(sizeof options);
+            focus.SetValues(reinterpret_cast<CrInt8u *>(options));
+        }
+    }
     add(CrDeviceProperty_FocusIndication, focusIndication);
     add(CrDeviceProperty_AFWithShutter, afWithShutter);
     add(CrDeviceProperty_PrioritySetInAF_S, afPriority);
@@ -135,6 +155,15 @@ CrError GetDeviceProperties(CrDeviceHandle, CrDeviceProperty **properties, CrInt
         if (cardStatus >= 0) add(cardSlot == 1 ? CrDeviceProperty_MediaSLOT1_Status : CrDeviceProperty_MediaSLOT2_Status, cardStatus);
         if (cardRemaining >= 0) add(cardSlot == 1 ? CrDeviceProperty_MediaSLOT1_RemainingNumber : CrDeviceProperty_MediaSLOT2_RemainingNumber, cardRemaining);
     }
+    for (int slot = 0; slot < 2; ++slot) {
+        const int value = slot == 0 ? cardWriting1.load() : cardWriting2.load();
+        if (value == -1) continue;
+        auto &property = (*properties)[next++];
+        property.SetCode(slot == 0 ? CrDeviceProperty_MediaSLOT1_WritingState : CrDeviceProperty_MediaSLOT2_WritingState);
+        property.SetValueType(CrDataType_UInt8);
+        property.SetCurrentValue(value >= 0 ? static_cast<CrInt64u>(value) : 0);
+        property.SetPropertyEnableFlag(value == -2 ? CrEnableValue_False : CrEnableValue_DisplayOnly);
+    }
     if (focusMode >= 0) {
         auto &property = (*properties)[next++];
         property.SetCode(CrDeviceProperty_S1); property.SetValueType(CrDataType_UInt16);
@@ -150,6 +179,8 @@ CrError SetDeviceProperty(CrDeviceHandle, CrDeviceProperty *property)
     if (property->GetCode() == CrDeviceProperty_IsoSensitivity && accept) iso = property->GetCurrentValue();
     if (property->GetCode() == CrDeviceProperty_StillImageStoreDestination && accept) storageValue = static_cast<int>(property->GetCurrentValue());
     if (property->GetCode() == CrDeviceProperty_LiveView_Image_Quality && accept) qualityValue = static_cast<int>(property->GetCurrentValue());
+    if (property->GetCode() == CrDeviceProperty_FocusMode && accept && switchWritable) focusMode = static_cast<int>(property->GetCurrentValue());
+    if (property->GetCode() == CrDeviceProperty_FileType && accept && switchWritable) fileTypeValue = static_cast<CrInt32u>(property->GetCurrentValue());
     return CrError_None;
 }
 } // namespace SCRSDK

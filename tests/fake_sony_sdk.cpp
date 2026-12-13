@@ -27,6 +27,8 @@ bool sameReleaseThread = false;
 std::vector<CrInt8u> mediaImage;
 std::atomic<int> mediaError{0};
 std::atomic<int> mediaDown{0}, mediaUp{0}, mediaSave{0};
+std::atomic<int> mediaSaveNumber{0};
+std::atomic<bool> mediaSaveAutomaticPrefix{false};
 std::atomic<int> mediaDownError{0}, mediaUpError{0}, mediaDownDelayMs{0};
 
 class Info final : public SCRSDK::ICrCameraObjectInfo {
@@ -87,6 +89,7 @@ extern "C" __declspec(dllexport) void FakeReset() {
     terminalCallback = false;
     sameReleaseThread = false;
     mediaImage.clear(); mediaError = 0; mediaDown = 0; mediaUp = 0; mediaSave = 0;
+    mediaSaveNumber = 0; mediaSaveAutomaticPrefix = false;
     mediaDownError = 0; mediaUpError = 0; mediaDownDelayMs = 0;
 }
 extern "C" __declspec(dllexport) void FakeA7IVModel(bool value) { a7ivModel = value; }
@@ -101,6 +104,8 @@ extern "C" __declspec(dllexport) void FakeMediaUpError(int error) { mediaUpError
 extern "C" __declspec(dllexport) int FakeMediaDown() { return mediaDown; }
 extern "C" __declspec(dllexport) int FakeMediaUp() { return mediaUp; }
 extern "C" __declspec(dllexport) int FakeMediaSave() { return mediaSave; }
+extern "C" __declspec(dllexport) int FakeMediaSaveNumber() { return mediaSaveNumber; }
+extern "C" __declspec(dllexport) bool FakeMediaSaveAutomaticPrefix() { return mediaSaveAutomaticPrefix; }
 extern "C" __declspec(dllexport) void FakeSetInitFailure() { initFails = true; }
 extern "C" __declspec(dllexport) void FakeSetConnectFailure() { connectFails = true; }
 extern "C" __declspec(dllexport) void FakeSetNoCameras() { noCameras = true; }
@@ -141,6 +146,11 @@ extern "C" __declspec(dllexport) void FakeErrorCode(unsigned int code) {
     { std::lock_guard<std::mutex> guard(lock); cb = callback; }
     if (cb) { terminalCallback = true; cb->OnError(code); }
 }
+extern "C" __declspec(dllexport) void FakeWarningCode(unsigned int code) {
+    SCRSDK::IDeviceCallback *cb;
+    { std::lock_guard<std::mutex> guard(lock); cb = callback; }
+    if (cb) cb->OnWarning(code);
+}
 
 namespace SCRSDK {
 CrImageInfo::CrImageInfo() : width(0), height(0), bufferSize(0) {}
@@ -168,7 +178,9 @@ CrError GetLiveViewImage(CrDeviceHandle, CrImageDataBlock *image) {
     std::memcpy(image->GetImageData(), mediaImage.data(), mediaImage.size());
     return CrError_None;
 }
-CrError SetSaveInfo(CrDeviceHandle, CrChar *, CrChar *, CrInt32) {
+CrError SetSaveInfo(CrDeviceHandle, CrChar *, CrChar *prefix, CrInt32 number) {
+    mediaSaveNumber = number;
+    mediaSaveAutomaticPrefix = prefix && *prefix == 0;
     ++mediaSave; return mediaError;
 }
 CrError SendCommand(CrDeviceHandle, CrInt32u command, CrCommandParam param) {

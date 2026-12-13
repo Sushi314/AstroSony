@@ -21,6 +21,7 @@
 #include <QScreen>
 #include <QSpinBox>
 #include <QStandardPaths>
+#include <QStatusBar>
 #include <QStyleFactory>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -36,6 +37,8 @@ extern "C" __declspec(dllimport) int FakeConnectCount();
 extern "C" __declspec(dllimport) void FakeMediaImage(const unsigned char *, int);
 extern "C" __declspec(dllimport) int FakePropertyWrites();
 extern "C" __declspec(dllimport) void FakePropertyReset();
+extern "C" __declspec(dllimport) void FakeSwitchProperties(int, int);
+extern "C" __declspec(dllimport) void FakePropertyAccept(bool);
 
 class SonyWindowTest : public QObject {
     Q_OBJECT
@@ -44,8 +47,95 @@ private slots:
     void confirmedValueOutsideChoices();
     void responsiveSidebar();
     void livePeakingOverlay();
+    void liveViewConfirmationAndTimeout();
     void wheelDoesNotWriteCamera();
+    void compactCameraSwitches();
 };
+
+void SonyWindowTest::compactCameraSwitches()
+{
+    FakeReset();
+    FakePropertyReset();
+    // The camera starts in modes which are deliberately not offered by the
+    // application. Connecting must not write or falsely select either mode.
+    FakeSwitchProperties(2, 3);
+    MainWindow window;
+    window.resize(900, 600);
+    window.show();
+    auto *cameras = window.findChild<QComboBox *>(QStringLiteral("cameraCombo"));
+    auto *connection = window.findChild<QPushButton *>(QStringLiteral("connectionButton"));
+    QTRY_COMPARE(cameras->count(), 2);
+    cameras->setCurrentIndex(1);
+    QTRY_VERIFY(connection->isEnabled());
+    connection->click();
+    QTRY_COMPARE(FakeConnectCount(), 1);
+    FakeConnected();
+    QTRY_COMPARE(connection->text(), QStringLiteral("Disconnect"));
+    QWidget *focus = nullptr;
+    QWidget *format = nullptr;
+    QTRY_VERIFY((focus = window.findChild<QWidget *>(QStringLiteral("property_focus"))));
+    QTRY_VERIFY((format = window.findChild<QWidget *>(QStringLiteral("property_fileType"))));
+    auto *mf = focus->findChild<QPushButton *>(QStringLiteral("firstSegment"));
+    auto *af = focus->findChild<QPushButton *>(QStringLiteral("secondSegment"));
+    auto *raw = format->findChild<QPushButton *>(QStringLiteral("firstSegment"));
+    auto *jpg = format->findChild<QPushButton *>(QStringLiteral("secondSegment"));
+    QVERIFY(mf && af && raw && jpg);
+    QVERIFY(!mf->isChecked() && !af->isChecked());
+    QVERIFY(!raw->isChecked() && !jpg->isChecked());
+    QVERIFY(focus->findChild<QLabel *>()->text().contains(QStringLiteral("AF-S")));
+    QVERIFY(format->findChild<QLabel *>()->text().contains(QStringLiteral("RAW + JPEG")));
+    QCOMPARE(FakePropertyWrites(), 0);
+    af->click();
+    QTRY_VERIFY(af->isChecked());
+    QCOMPARE(FakePropertyWrites(), 1);
+    raw->click();
+    QTRY_VERIFY(raw->isChecked());
+    QCOMPARE(FakePropertyWrites(), 2);
+    FakePropertyAccept(false);
+    auto *sony = window.findChild<AstroSony::SonyCamera *>();
+    QVERIFY(sony);
+    QSignalSpy errors(sony, &AstroSony::CameraBackend::errorOccurred);
+    jpg->click();
+    QTRY_COMPARE(FakePropertyWrites(), 3);
+    QVERIFY(raw->isChecked());
+    QVERIFY(!jpg->isChecked());
+    QTRY_VERIFY_WITH_TIMEOUT(!errors.isEmpty(), 5000);
+    QVERIFY(raw->isChecked());
+    QVERIFY(!jpg->isChecked());
+    auto *mode = window.findChild<QWidget *>(QStringLiteral("captureMode"));
+    auto *single = mode->findChild<QPushButton *>(QStringLiteral("firstSegment"));
+    auto *sequence = mode->findChild<QPushButton *>(QStringLiteral("secondSegment"));
+    QVERIFY(single && sequence && single->isChecked());
+    QTest::keyClick(sequence, Qt::Key_Space);
+    QVERIFY(sequence->isChecked());
+    const int writes = FakePropertyWrites();
+    const QPoint local = af->rect().center();
+    QWheelEvent wheel(QPointF(local), QPointF(af->mapToGlobal(local)), QPoint(), QPoint(0, -120),
+                      Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+    QCoreApplication::sendEvent(af, &wheel);
+    QCOMPARE(FakePropertyWrites(), writes);
+    QVERIFY(af->isChecked());
+    // Physical lens restrictions and externally selected unsupported formats
+    // must be reported as actual readback, with no writable-looking choices.
+    emit sony->propertiesChanged({
+        {QStringLiteral("focus"), QStringLiteral("Focus mode"), QStringLiteral("AF-S"), {QStringLiteral("AF-S")}, false},
+        {QStringLiteral("fileType"), QStringLiteral("File format"), QStringLiteral("HEIF"), {QStringLiteral("HEIF")}, false}
+    });
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    QTRY_VERIFY((focus = window.findChild<QWidget *>(QStringLiteral("property_focus"))));
+    QTRY_VERIFY((format = window.findChild<QWidget *>(QStringLiteral("property_fileType"))));
+    mf = focus->findChild<QPushButton *>(QStringLiteral("firstSegment"));
+    af = focus->findChild<QPushButton *>(QStringLiteral("secondSegment"));
+    raw = format->findChild<QPushButton *>(QStringLiteral("firstSegment"));
+    jpg = format->findChild<QPushButton *>(QStringLiteral("secondSegment"));
+    QVERIFY(mf && af && raw && jpg);
+    QVERIFY(!mf->isEnabled() && !af->isEnabled() && !raw->isEnabled() && !jpg->isEnabled());
+    QVERIFY(!mf->isChecked() && !af->isChecked() && !raw->isChecked() && !jpg->isChecked());
+    QVERIFY(format->findChild<QLabel *>()->text().contains(QStringLiteral("HEIF")));
+    window.close();
+    QTimer::singleShot(100, [] { FakeDisconnectedCode(0); });
+    QTRY_VERIFY(!window.isVisible());
+}
 
 void SonyWindowTest::wheelDoesNotWriteCamera()
 {
@@ -142,10 +232,9 @@ void SonyWindowTest::livePeakingOverlay()
     auto *viewer = window.findChild<ImageViewer *>();
     auto *sony = window.findChild<AstroSony::SonyCamera *>();
     QVERIFY(cameras && connection && peaking && viewer && sony);
-    QPushButton *live = nullptr;
+    auto *live = window.findChild<QPushButton *>(QStringLiteral("liveViewToggle"));
     QPushButton *latest = nullptr;
     for (auto *button : window.findChildren<QPushButton *>()) {
-        if (button->text() == QStringLiteral("Start live view")) live = button;
         if (button->text() == QStringLiteral("Latest image")) latest = button;
     }
     QVERIFY(live && latest);
@@ -158,6 +247,9 @@ void SonyWindowTest::livePeakingOverlay()
     QTRY_COMPARE(connection->text(), QStringLiteral("Disconnect"));
     QTRY_VERIFY(live->isEnabled());
     live->click();
+    QVERIFY(!live->isChecked());
+    QVERIFY(!peaking->isEnabled());
+    QTRY_VERIFY_WITH_TIMEOUT(live->isChecked(), 5000);
     QVERIFY(peaking->isEnabled());
     peaking->click();
     QTRY_VERIFY_WITH_TIMEOUT(!viewer->pixmap().isNull(), 5000);
@@ -186,6 +278,66 @@ void SonyWindowTest::livePeakingOverlay()
     QTRY_VERIFY(!window.isVisible());
 }
 
+void SonyWindowTest::liveViewConfirmationAndTimeout()
+{
+    FakeReset();
+    FakePropertyReset();
+    FakeMediaImage(nullptr, 0);
+    MainWindow window;
+    window.show();
+    auto *cameras = window.findChild<QComboBox *>(QStringLiteral("cameraCombo"));
+    auto *connection = window.findChild<QPushButton *>(QStringLiteral("connectionButton"));
+    auto *live = window.findChild<QPushButton *>(QStringLiteral("liveViewToggle"));
+    auto *peaking = window.findChild<QPushButton *>(QStringLiteral("focusPeakingButton"));
+    auto *sony = window.findChild<AstroSony::SonyCamera *>();
+    QVERIFY(cameras && connection && live && peaking && sony);
+    QTRY_COMPARE(cameras->count(), 2);
+    cameras->setCurrentIndex(1);
+    QTRY_VERIFY(connection->isEnabled());
+    connection->click();
+    QTRY_COMPARE(FakeConnectCount(), 1);
+    FakeConnected();
+    QTRY_COMPARE(connection->text(), QStringLiteral("Disconnect"));
+
+    QImage frame(8, 8, QImage::Format_RGB32);
+    frame.fill(Qt::black);
+    live->click();
+    QVERIFY(!live->isChecked());
+    QVERIFY(!peaking->isEnabled());
+    QVERIFY(live->toolTip().contains(QStringLiteral("cancel")));
+    live->click(); // Cancel a pending start.
+    emit sony->liveViewFrame(frame); // A late frame must not turn it on.
+    QVERIFY(!live->isChecked());
+    QVERIFY(!peaking->isEnabled());
+    live->click();
+    emit sony->liveViewFrame(frame);
+    QVERIFY(live->isChecked());
+    QVERIFY(peaking->isEnabled());
+    live->click();
+    QVERIFY(!live->isChecked());
+    live->click();
+    QTRY_VERIFY_WITH_TIMEOUT(live->toolTip().isEmpty(), 12000);
+    QVERIFY(!live->isChecked());
+    QVERIFY(!peaking->isEnabled());
+    QVERIFY(window.statusBar()->currentMessage().contains(QStringLiteral("No live-view frame")));
+
+    live->click();
+    emit sony->liveViewFrame(frame);
+    QVERIFY(live->isChecked());
+    FakeSetCameraPresent(false);
+    FakeDisconnectedCode(0x8207);
+    QTRY_COMPARE(connection->text(), QStringLiteral("Cancel reconnect"));
+    QVERIFY(!live->isChecked());
+    QVERIFY(!peaking->isEnabled());
+    connection->click();
+    QTRY_COMPARE(connection->text(), QStringLiteral("Connect"));
+    emit sony->liveViewFrame(frame);
+    QVERIFY(!live->isChecked());
+
+    window.close();
+    QTRY_VERIFY(!window.isVisible());
+}
+
 void SonyWindowTest::cancelReconnection()
 {
     QStandardPaths::setTestModeEnabled(true);
@@ -197,6 +349,8 @@ void SonyWindowTest::cancelReconnection()
         qApp->setStyleSheet(QString::fromUtf8(applicationStyle));
     }
     FakeReset();
+    FakePropertyReset();
+    FakeSwitchProperties(1, 2); // Show camera-reported MF and RAW in review screenshots.
     MainWindow window;
     window.show();
     auto *cameras = window.findChild<QComboBox *>(QStringLiteral("cameraCombo"));
@@ -212,15 +366,11 @@ void SonyWindowTest::cancelReconnection()
     QTRY_COMPARE(connection->text(), QStringLiteral("Disconnect"));
     if (!reviewDirectory.isEmpty()) {
         QVERIFY(QDir().mkpath(reviewDirectory));
-        QComboBox *captureMode = nullptr;
-        for (auto *combo : window.findChildren<QComboBox *>()) {
-            if (combo->findText(QStringLiteral("Sequence")) >= 0) {
-                captureMode = combo;
-                break;
-            }
-        }
+        auto *captureMode = window.findChild<QWidget *>(QStringLiteral("captureMode"));
         QVERIFY(captureMode);
-        captureMode->setCurrentText(QStringLiteral("Sequence"));
+        auto *sequenceButton = captureMode->findChild<QPushButton *>(QStringLiteral("secondSegment"));
+        QVERIFY(sequenceButton);
+        sequenceButton->click();
         const auto fixture = qEnvironmentVariable("ASTROSONY_RAW_TEST_FILE");
         if (!fixture.isEmpty()) {
             auto *sony = window.findChild<AstroSony::SonyCamera *>();

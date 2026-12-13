@@ -31,10 +31,14 @@ SonyMediaSession::SonyMediaSession(QObject *parent, std::function<QDate()> dateP
     autofocusTimer_.setParent(this);
     autofocusTimer_.setInterval(150);
     connect(&autofocusTimer_, &QTimer::timeout, this, &SonyMediaSession::pollAutofocus);
+    cardWritingTimer_.setParent(this);
+    cardWritingTimer_.setInterval(200);
+    connect(&cardWritingTimer_, &QTimer::timeout, this, &SonyMediaSession::pollCardWriting);
     bulbTimer_.setParent(this);
     liveTimer_.setInterval(100);
     connect(&liveTimer_, &QTimer::timeout, this, &SonyMediaSession::pollFrame);
     shutterTimer_.setSingleShot(true);
+    shutterTimer_.setObjectName(QStringLiteral("sonyShutterRelease"));
     connect(&shutterTimer_, &QTimer::timeout, this, [this] {
         if (!releasePressedShutter()) handleReleaseFailure();
         else finishIfTransfersComplete();
@@ -45,11 +49,12 @@ SonyMediaSession::SonyMediaSession(QObject *parent, std::function<QDate()> dateP
         // A missing callback does not prove the camera is idle: request a
         // connection reset and retain every staged file for recovery.
         if (!capturePending_) return;
+        cardWritingTimer_.stop();
         if (bulbCapture_) emit diagnosticMessage(tr("BULB transfer did not complete within the allowed time; capture outcome is unknown."));
         capturePending_ = false;
         captureUncertain_ = true;
         emit captureOutcome(false);
-        emit captureStateChanged(false, tr("Capture transfer timed out; result unknown. Resetting camera connection."));
+        emit captureStateChanged(false, tr("Capture completion timed out; result unknown. Resetting camera connection."));
         reportStagedFiles();
         emit captureNeedsReset();
     });
@@ -173,6 +178,10 @@ void SonyMediaSession::capture(SCRSDK::CrDeviceHandle handle, const QString &dir
     bulbCapture_ = bulb;
     QElapsedTimer exposureClock;
     exposureClock.start(); // Includes latency of the synchronous SDK Down call.
+    captureCommandClock_.start();
+    // Events have no exposure ID. Reject an event too early to describe this
+    // exposure, allowing 50 ms for camera/command clock differences.
+    earliestCaptureEventMs_ = bulb ? 0 : qMax(qint64(0), exposureDurationMs - 50);
     if (bulb) {
         bulbExposureClock_.start();
         emit diagnosticMessage(tr("BULB exposure start: issuing shutter Down."));
@@ -210,6 +219,9 @@ void SonyMediaSession::capture(SCRSDK::CrDeviceHandle handle, const QString &dir
     cameraOnly_ = cameraOnly;
     cardRequired_ = cardRequired;
     cardCaptured_ = false;
+    cardReady_ = false;
+    cardWaitReported_ = false;
+    captureHandle_ = handle;
     pendingDate_ = exposureDate;
     receivedFiles_.clear();
     expectedExtensions_.clear();
@@ -229,7 +241,7 @@ void SonyMediaSession::capture(SCRSDK::CrDeviceHandle handle, const QString &dir
                            + transferAllowanceMs;
     captureTimer_.start(static_cast<int>(timeoutMs));
     emit captureStateChanged(true, bulb ? tr("BULB exposure in progress.") :
-                             cameraOnly ? tr("Waiting for the camera capture event; card storage remains unconfirmed.") : tr("Waiting for capture transfer."));
+                             cameraOnly ? tr("Waiting for camera capture completion.") : tr("Waiting for capture transfer."));
     pressedHandle_ = handle;
     if (bulb) {
         const qint64 offsetMs = exposureClock.elapsed();
@@ -269,6 +281,8 @@ bool SonyMediaSession::beginAutofocus(SCRSDK::CrDeviceHandle handle, const QStri
     if (result == SCRSDK::CrError_None && properties) {
         for (CrInt32 i = 0; i < count; ++i) {
             auto &p = properties[i];
+            if (p.GetCode() == SCRSDK::CrDeviceProperty_MediaSLOT1_WritingState) cardWritingKnown_[0] = true;
+            if (p.GetCode() == SCRSDK::CrDeviceProperty_MediaSLOT2_WritingState) cardWritingKnown_[1] = true;
             if (p.GetCode() == SCRSDK::CrDeviceProperty_S1 && p.IsSetEnableCurrentValue()) s1 = &p;
             if (p.GetCode() == SCRSDK::CrDeviceProperty_FocusMode) {
                 focusPresent = true;
@@ -388,8 +402,112 @@ bool SonyMediaSession::releaseAutofocus()
 void SonyMediaSession::cameraCaptureCompleted()
 {
     if (!capturePending_ || !cardRequired_) return;
+    if ((bulbCapture_ && pressedHandle_) || !captureCommandClock_.isValid()
+        || captureCommandClock_.elapsed() < earliestCaptureEventMs_) {
+        emit diagnosticMessage(tr("Ignored a premature Sony captured event while this exposure was still in progress."));
+        return;
+    }
     cardCaptured_ = true;
-    emit diagnosticMessage(tr("Sony reported a captured event. SDK documentation does not confirm persistent memory-card storage."));
+    emit diagnosticMessage(tr("Sony CrNotify_Captured_Event: SDK reports an image saved to camera memory; separate card-file verification is unavailable."));
+    pollCardWriting();
+}
+
+void SonyMediaSession::pollCardWriting()
+{
+    if (!capturePending_ || !cardRequired_ || !cardCaptured_ || !captureHandle_) {
+        cardWritingTimer_.stop();
+        return;
+    }
+    SCRSDK::CrDeviceProperty *properties = nullptr;
+    CrInt32 count = 0;
+    const auto result = SCRSDK::GetDeviceProperties(captureHandle_, &properties, &count);
+    const bool validRead = result == SCRSDK::CrError_None && properties && count >= 0;
+    bool readable[2] = {}, present[2] = {};
+    CrInt64u writing[2] = {};
+    bool cardStatusReadable[2] = {};
+    CrInt64u cardStatus[2] = {};
+    CrInt64u recordingMedia = 0;
+    bool mediaKnown = false;
+    if (validRead) {
+        for (CrInt32 i = 0; i < count; ++i) {
+            const auto &property = properties[i];
+            if (property.GetCode() == SCRSDK::CrDeviceProperty_RecordingMedia
+                && property.IsGetEnableCurrentValue()) {
+                recordingMedia = property.GetCurrentValue();
+                mediaKnown = true;
+            }
+            const int statusSlot = property.GetCode() == SCRSDK::CrDeviceProperty_MediaSLOT1_Status ? 0 :
+                                   property.GetCode() == SCRSDK::CrDeviceProperty_MediaSLOT2_Status ? 1 : -1;
+            if (statusSlot >= 0 && property.IsGetEnableCurrentValue()) {
+                cardStatusReadable[statusSlot] = true;
+                cardStatus[statusSlot] = property.GetCurrentValue();
+            }
+            const int slot = property.GetCode() == SCRSDK::CrDeviceProperty_MediaSLOT1_WritingState ? 0 :
+                             property.GetCode() == SCRSDK::CrDeviceProperty_MediaSLOT2_WritingState ? 1 : -1;
+            if (slot < 0) continue;
+            present[slot] = true;
+            cardWritingKnown_[slot] = true;
+            readable[slot] = property.IsGetEnableCurrentValue();
+            if (readable[slot]) writing[slot] = property.GetCurrentValue();
+        }
+    }
+    if (properties) SCRSDK::ReleaseDeviceProperties(captureHandle_, properties);
+
+    // A missing property is distinct from a temporarily unreadable one. Some
+    // models do not expose writing state, so the documented captured event is
+    // their only camera-side completion signal. If the selected slot is not
+    // known (including simultaneous/sort recording), inspect every reported
+    // slot rather than guessing which card the camera used.
+    const int activeSlot = mediaKnown && recordingMedia == SCRSDK::CrRecordingMedia_Slot1 ? 0 :
+                           mediaKnown && recordingMedia == SCRSDK::CrRecordingMedia_Slot2 ? 1 : -1;
+    int badSlot = -1;
+    if (activeSlot >= 0 && cardStatusReadable[activeSlot]
+        && cardStatus[activeSlot] != SCRSDK::CrSlotStatus_OK) {
+        badSlot = activeSlot;
+    } else if (mediaKnown && recordingMedia == SCRSDK::CrRecordingMedia_SimultaneousRecording) {
+        for (int slot = 0; slot < 2; ++slot) {
+            if (cardStatusReadable[slot] && cardStatus[slot] != SCRSDK::CrSlotStatus_OK) badSlot = slot;
+        }
+    } else if (mediaKnown && recordingMedia == SCRSDK::CrRecordingMedia_SortRecording
+               && cardStatusReadable[0] && cardStatusReadable[1]
+               && cardStatus[0] != SCRSDK::CrSlotStatus_OK && cardStatus[1] != SCRSDK::CrSlotStatus_OK) {
+        badSlot = 0;
+    }
+    if (badSlot >= 0) {
+        emit errorOccurred(tr("Camera card slot %1 reports a card error, missing or locked card. The capture result is unknown; check the card and camera display.")
+                           .arg(badSlot + 1));
+        // Also releases an outstanding shutter, retains any partial host
+        // transfer and resets the unknown camera state. Do not infer failure
+        // from remaining shots reaching zero: this may be the final good shot.
+        cancelCapture();
+        return;
+    }
+    bool wait = !validRead;
+    bool checked = false;
+    for (int slot = 0; slot < 2; ++slot) {
+        if (activeSlot >= 0 && activeSlot != slot) continue;
+        if (!present[slot]) {
+            // If this session has already reported the property, its absence
+            // is temporary/unknown, not evidence of an unsupported feature.
+            if (cardWritingKnown_[slot]) wait = true;
+            continue;
+        }
+        checked = true;
+        if (!readable[slot] || writing[slot] != SCRSDK::CrMediaSlotWritingState_NotWriting) wait = true;
+    }
+    if (wait) {
+        if (!cardWaitReported_) {
+            emit diagnosticMessage(tr("Waiting for the camera's card writing state to become idle."));
+            cardWaitReported_ = true;
+        }
+        if (!cardWritingTimer_.isActive()) cardWritingTimer_.start();
+        return;
+    }
+    cardWritingTimer_.stop();
+    cardReady_ = true;
+    emit diagnosticMessage(checked
+        ? tr("Camera reports the selected card writing state is idle; card-file readback is unavailable.")
+        : tr("Card writing state is not exposed; using the camera capture event without independent card-file verification."));
     finishIfTransfersComplete();
 }
 
@@ -454,6 +572,7 @@ bool SonyMediaSession::releasePressedShutter()
 void SonyMediaSession::handleReleaseFailure()
 {
     if (!capturePending_) return;
+    cardWritingTimer_.stop();
     captureTimer_.stop();
     capturePending_ = false;
     captureUncertain_ = true;
@@ -477,6 +596,7 @@ void SonyMediaSession::cancelCapture()
     if (bulbTimer_.active()) {
         bulbTimer_.cancel();
     } else if (capturePending_) {
+        cardWritingTimer_.stop();
         releasePressedShutter();
         if (capturePending_) {
             captureTimer_.stop();
@@ -521,6 +641,7 @@ void SonyMediaSession::transferCompleted(const QString &filename, CrInt32u type)
         emit errorOccurred(tr("The transferred file could not be located: %1").arg(path));
         return;
     }
+    emit diagnosticMessage(tr("SDK-provided transfer filename: %1").arg(QFileInfo(path).fileName()));
     const QString suffix = normalizedExtension(QFileInfo(path).suffix());
     if (capturePending_ && QFileInfo(path).absolutePath() == pendingDirectory_
         && expectedExtensions_.contains(suffix)) {
@@ -540,31 +661,31 @@ void SonyMediaSession::transferCompleted(const QString &filename, CrInt32u type)
 
 void SonyMediaSession::finishIfTransfersComplete()
 {
-    if (!capturePending_ || pressedHandle_ || (cameraOnly_ && cardRequired_ && !cardCaptured_)
+    if (!capturePending_ || pressedHandle_ || (cardRequired_ && (!cardCaptured_ || !cardReady_))
         || (!cameraOnly_ && (expectedExtensions_.isEmpty()
                              || !receivedExtensions_.contains(expectedExtensions_)))) return;
     captureTimer_.stop();
+    cardWritingTimer_.stop();
     capturePending_ = false;
     const bool hostSaved = cameraOnly_ || organizeCompletedFiles();
-    // Sony calls the event "saved to camera memory"; it does not document
-    // completion of an SD-card write. Never count an unverified card frame.
-    const bool success = hostSaved && !cardRequired_;
-    if (hostSaved && cardRequired_)
-        emit errorOccurred(cameraOnly_
-            ? tr("Camera reported a capture, but memory-card recording cannot be confirmed by the SDK. The sequence stopped; inspect the card before retrying.")
-            : tr("Computer copy saved, but memory-card recording cannot be confirmed by the SDK. The sequence stopped; inspect the card before retrying."));
+    // The SDK documents an image saved to camera memory; this event carries
+    // neither a capture ID nor independent SD-card file readback.
+    const bool success = hostSaved;
     if (bulbCapture_) emit diagnosticMessage(success
-        ? tr("BULB transfer complete; all expected files were verified and saved.")
+        ? (cameraOnly_ ? tr("BULB capture event received from camera; card-file readback is unavailable.")
+                       : tr("BULB transfer complete; all expected files were verified and saved."))
         : tr("BULB transfer finalization failed; capture outcome is not successful."));
     emit captureOutcome(success);
-    emit captureStateChanged(false, success ? tr("Capture files saved.") :
-                             (hostSaved && cardRequired_ ? tr("Camera card outcome is unconfirmed.")
-                              : tr("Capture transfer could not be finalized; staged files were retained.")));
+    emit captureStateChanged(false, success ?
+                             (cameraOnly_ ? tr("Camera reports capture complete.") : tr("Capture files saved.")) :
+                             tr("Capture transfer could not be finalized; staged files were retained."));
 }
 
 void SonyMediaSession::stopForDisconnect()
 {
     stoppingForDisconnect_ = true;
+    cardWritingTimer_.stop();
+    cardWritingKnown_[0] = cardWritingKnown_[1] = false;
     stopLiveView();
     bulbTimer_.cancel();
     const bool wasWaitingForAutofocus = autofocusHandle_ && !pressedHandle_ && !capturePending_;
@@ -633,7 +754,13 @@ bool SonyMediaSession::organizeCompletedFiles()
             return false;
         }
     }
-    for (const auto &source : receivedFiles_) QFile::remove(source);
+    int sourceIndex = 0;
+    for (const auto &source : receivedFiles_) {
+        emit diagnosticMessage(tr("Saved filename: %1 (SDK filename: %2)")
+                               .arg(QFileInfo(targets.at(sourceIndex++)).fileName(),
+                                    QFileInfo(source).fileName()));
+        QFile::remove(source);
+    }
     QDir().rmdir(pendingDirectory_); // Never remove unknown or incomplete files.
     transferDirectories_.removeAll(pendingDirectory_);
     for (const auto &target : targets) emit fileTransferred(target);

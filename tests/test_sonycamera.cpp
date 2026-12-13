@@ -25,11 +25,14 @@ extern "C" __declspec(dllimport) int FakeReleaseCount();
 extern "C" __declspec(dllimport) bool FakeReconnectEnabled();
 extern "C" __declspec(dllimport) void FakeDisconnectedCode(unsigned int);
 extern "C" __declspec(dllimport) void FakeErrorCode(unsigned int);
+extern "C" __declspec(dllimport) void FakeWarningCode(unsigned int);
 extern "C" __declspec(dllimport) void FakePropertyReset();
 extern "C" __declspec(dllimport) void FakeStorage(int, int, int);
 extern "C" __declspec(dllimport) void FakeAutofocus(int, int, int, int);
 extern "C" __declspec(dllimport) int FakeS1Writes();
 extern "C" __declspec(dllimport) int FakeMediaDown();
+extern "C" __declspec(dllimport) int FakeMediaUp();
+extern "C" __declspec(dllimport) int FakeMediaSave();
 
 using namespace AstroSony;
 
@@ -51,7 +54,7 @@ private slots:
     void errorWithoutDisconnectCallback();
     void disconnectTimeoutWithoutCallback();
     void repeatedConnectionCycles();
-    void cameraOnlyIsRejectedBeforeAutofocus();
+    void cameraOnlyUsesCapturedEvent();
 };
 
 // Retry and timeout intervals are short here to exercise timers without
@@ -60,7 +63,7 @@ static constexpr int retryMs = 75;
 static constexpr int connectionTimeoutMs = 300;
 static constexpr int disconnectTimeoutMs = 150;
 
-void SonyCameraTest::cameraOnlyIsRejectedBeforeAutofocus()
+void SonyCameraTest::cameraOnlyUsesCapturedEvent()
 {
     FakeReset(); FakePropertyReset();
     FakeStorage(2, 1, 7);
@@ -68,19 +71,20 @@ void SonyCameraTest::cameraOnlyIsRejectedBeforeAutofocus()
                   SCRSDK::CrPrioritySetInAF_AF, SCRSDK::CrFocusIndicator_Focused_AF_S);
     SonyCamera camera;
     QSignalSpy found(&camera, &CameraBackend::camerasDiscovered);
-    QSignalSpy errors(&camera, &CameraBackend::errorOccurred);
     QSignalSpy outcome(&camera, &SonyCamera::captureOutcome);
     QSignalSpy settings(&camera, &CameraBackend::propertiesChanged);
     camera.discover(); QTRY_COMPARE(found.size(), 1);
     camera.connectCamera(qvariant_cast<QList<CameraInfo>>(found.first().at(0)).first().id);
     QTRY_VERIFY(FakeCalls() & 4); FakeConnected(); QTRY_VERIFY(!settings.isEmpty());
     camera.captureToDirectory(QString());
-    QTRY_VERIFY(!errors.isEmpty());
-    QVERIFY(errors.last().at(0).toString().contains(QStringLiteral("Camera-only capture is unavailable")));
+    QTRY_COMPARE(FakeMediaDown(), 1);
+    QTRY_COMPARE(FakeMediaUp(), 1);
+    QCOMPARE(outcome.size(), 0);
+    FakeWarningCode(SCRSDK::CrNotify_Captured_Event);
     QTRY_COMPARE(outcome.size(), 1);
-    QVERIFY(!outcome.first().at(0).toBool());
-    QCOMPARE(FakeMediaDown(), 0);
-    QCOMPARE(FakeS1Writes(), 0);
+    QVERIFY(outcome.first().at(0).toBool());
+    QCOMPARE(FakeMediaSave(), 0);
+    QCOMPARE(FakeS1Writes(), 2);
     camera.disconnectCamera(); QTRY_VERIFY(FakeCalls() & 8); FakeDisconnected();
 }
 

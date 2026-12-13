@@ -12,6 +12,7 @@
 #include <QCloseEvent>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QAbstractButton>
 #include <QAbstractSlider>
 #include <QAbstractSpinBox>
 #include <QApplication>
@@ -44,10 +45,81 @@
 #include <QWheelEvent>
 
 #include <algorithm>
+#include <functional>
 
 using namespace AstroSony;
 
 namespace {
+// Shared compact controls. Selection is updated explicitly so camera-backed
+// switches display readback, rather than optimistically displaying a request.
+class SegmentedSwitch final : public QWidget {
+public:
+    SegmentedSwitch(const QString &first, const QString &second, QWidget *parent = nullptr) : QWidget(parent) {
+        auto *layout = new QVBoxLayout(this);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(2);
+        auto *buttons = new QHBoxLayout;
+        buttons->setSpacing(2);
+        for (int i = 0; i != 2; ++i) {
+            auto *button = new QPushButton(i == 0 ? first : second);
+            button->setObjectName(i == 0 ? QStringLiteral("firstSegment") : QStringLiteral("secondSegment"));
+            button->setCheckable(true);
+            button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+            button->setStyleSheet(QStringLiteral("QPushButton { min-height: 24px; padding: 0 5px; border-radius: 4px; }"));
+            buttons->addWidget(button);
+            buttons_[i] = button;
+            connect(button, &QPushButton::clicked, this, [this, i] {
+                setCurrentIndex(current_);
+                if (requested) requested(i);
+            });
+        }
+        layout->addLayout(buttons);
+        actual_ = new QLabel;
+        actual_->setObjectName(QStringLiteral("muted"));
+        actual_->setWordWrap(true);
+        actual_->hide();
+        layout->addWidget(actual_);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    }
+    int currentIndex() const { return current_; }
+    void setCurrentIndex(int index) {
+        current_ = index;
+        for (int i = 0; i != 2; ++i) buttons_[i]->setChecked(i == index);
+    }
+    void setChoiceEnabled(int index, bool enabled) { buttons_[index]->setEnabled(enabled); }
+    void setActualText(const QString &actual) {
+        actual_->setText(actual.isEmpty() ? QString() : tr("Actual: %1").arg(actual));
+        actual_->setVisible(!actual.isEmpty());
+    }
+    std::function<void(int)> requested;
+private:
+    QPushButton *buttons_[2]{};
+    QLabel *actual_ = nullptr;
+    int current_ = -1;
+};
+
+class CompactToggle final : public QPushButton {
+public:
+    explicit CompactToggle(const QString &name) : QPushButton() {
+        setAccessibleName(name);
+        setCheckable(true);
+        setFixedSize(38, 22);
+        setCursor(Qt::PointingHandCursor);
+    }
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        const QColor track = !isEnabled() ? QColor("#25282d") : isChecked() ? QColor("#416e99") : QColor("#30343a");
+        painter.setPen(hasFocus() ? QColor("#83b1dd") : QColor("#474c54"));
+        painter.setBrush(track);
+        painter.drawRoundedRect(QRectF(1, 2, width()-2, height()-4), 9, 9);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(isEnabled() ? QColor("#e0e7ef") : QColor("#666b73"));
+        painter.drawEllipse(QRectF(isChecked() ? width()-17.0 : 4.0, 5, 12, 12));
+    }
+};
+
 // Draw a small, high-contrast indicator consistently on all desktop platforms.
 class CameraComboBox final : public QComboBox {
 public:
@@ -123,6 +195,19 @@ void refreshPropertyCombo(QComboBox *control, const CameraProperty &property, bo
     control->setEnabled(enabled && currentIsChoice);
 }
 
+void refreshPropertySegment(SegmentedSwitch *control, const CameraProperty &property, bool enabled)
+{
+    const QString first = property.id == QLatin1String("focus") ? QStringLiteral("MF") : QStringLiteral("RAW");
+    const QString second = property.id == QLatin1String("focus") ? QStringLiteral("AF-C") : QStringLiteral("JPEG");
+    const int selected = property.value == first ? 0 : property.value == second ? 1 : -1;
+    control->setCurrentIndex(selected);
+    control->setActualText(selected < 0 ? property.value : QString());
+    control->setToolTip(selected < 0 ? QObject::tr("Camera reports: %1").arg(property.value) : QString());
+    control->setChoiceEnabled(0, property.writable && property.choices.contains(first));
+    control->setChoiceEnabled(1, property.writable && property.choices.contains(second));
+    control->setEnabled(enabled);
+}
+
 QString dataDirectory()
 {
     const auto path = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
@@ -154,11 +239,11 @@ MainWindow::MainWindow(QWidget *parent, bool enableSony)
       cameras_(new CameraComboBox), connectionButton_(new QPushButton(tr("Connect"))),
       refreshButton_(new QPushButton(tr("Refresh"))),
       captureButton_(new QPushButton(tr("Capture simulated frame"))), cancelButton_(new QPushButton(tr("Cancel"))),
-      liveButton_(new QPushButton(tr("Start live view"))), sonyCaptureButton_(new QPushButton(tr("Capture image"))),
+      liveButton_(new CompactToggle(tr("Live view"))), sonyCaptureButton_(new QPushButton(tr("Capture image"))),
       destinationButton_(new QPushButton(tr("Choose save folder"))),
       sequenceStopButton_(new QPushButton(tr("Stop"))), latestButton_(new QPushButton(tr("Latest image"))),
       duration_(new QSpinBox), bulbDuration_(new QSpinBox), frameCount_(new QSpinBox), interval_(new QSpinBox),
-      captureMode_(new CameraComboBox), frameType_(new CameraComboBox), storageDestination_(new CameraComboBox), sonyAcquisitionLayout_(new QFormLayout),
+      captureMode_(new SegmentedSwitch(tr("Single"), tr("Sequence"))), frameType_(new CameraComboBox), storageDestination_(new CameraComboBox), sonyAcquisitionLayout_(new QFormLayout),
       simulatorExposure_(new QWidget), sonyControls_(new QWidget), status_(new ToolbarLabel(tr("Disconnected"), "muted")),
       backendLabel_(label(tr("SIMULATION"), "simulation")), description_(label(tr("Simulated camera controls"), "muted")),
       note_(label(tr("Synthetic preview only · No files saved"), "muted")),
@@ -170,7 +255,7 @@ MainWindow::MainWindow(QWidget *parent, bool enableSony)
       logView_(new QPlainTextEdit), progressTimer_(new QTimer(this)),
       sequence_(new CaptureSequence(this)), imagePreview_(new ImagePreview(this)),
       historyPreview_(new ImagePreview(this)), inspection_(new InspectionControls),
-      focusPeaking_(new FocusPeaking(this)), peakingButton_(new QPushButton(tr("Focus peaking"))),
+      focusPeaking_(new FocusPeaking(this)), peakingButton_(new CompactToggle(tr("Focus peaking"))),
       historyList_(new QListWidget)
 {
     setWindowTitle(tr("AstroSony"));
@@ -238,9 +323,9 @@ MainWindow::MainWindow(QWidget *parent, bool enableSony)
     scale->setToolTip(tr("Image scale relative to the automatically fitted image."));
     viewerTools->addWidget(label(tr("Image scale"), "muted"));
     viewerTools->addWidget(scale);
-    auto *crosshair = new QPushButton(tr("Crosshair"));
+    auto *crosshair = new CompactToggle(tr("Crosshair"));
     crosshair->setObjectName(QStringLiteral("crosshairButton"));
-    crosshair->setCheckable(true);
+    viewerTools->addWidget(label(tr("Crosshair"), "muted"));
     viewerTools->addWidget(crosshair);
     viewerLayout->addLayout(viewerTools);
     connect(scale, &QComboBox::currentIndexChanged, this, [this, scale] { viewer_->setScalePercent(scale->currentData().toInt()); });
@@ -309,12 +394,16 @@ MainWindow::MainWindow(QWidget *parent, bool enableSony)
     auto *sonyLayout = new QVBoxLayout(sonyControls_);
     sonyLayout->setContentsMargins(0, 4, 0, 0);
     sonyLayout->setSpacing(8);
-    sonyLayout->addWidget(liveButton_);
+    auto *viewingLayout = new QFormLayout;
+    viewingLayout->setContentsMargins(0, 0, 0, 0);
+    viewingLayout->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
+    liveButton_->setObjectName(QStringLiteral("liveViewToggle"));
+    viewingLayout->addRow(tr("Live view"), liveButton_);
     peakingButton_->setObjectName(QStringLiteral("focusPeakingButton"));
-    peakingButton_->setCheckable(true);
     peakingButton_->setEnabled(false);
     peakingButton_->setToolTip(tr("Highlight sharp edges in live view; software overlay only."));
-    sonyLayout->addWidget(peakingButton_);
+    viewingLayout->addRow(tr("Focus peaking"), peakingButton_);
+    sonyLayout->addLayout(viewingLayout);
     auto *storageLayout = new QFormLayout;
     storageLayout->setContentsMargins(0, 0, 0, 0);
     storageLayout->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
@@ -342,7 +431,8 @@ MainWindow::MainWindow(QWidget *parent, bool enableSony)
     });
     sonyLayout->addWidget(destinationButton_);
     sonyLayout->addWidget(destinationLabel_);
-    captureMode_->addItems({tr("Single"), tr("Sequence")});
+    captureMode_->setObjectName(QStringLiteral("captureMode"));
+    static_cast<SegmentedSwitch *>(captureMode_)->setCurrentIndex(0);
     frameType_->addItem(tr("Light"), int(CaptureFrameType::Light));
     frameType_->addItem(tr("Dark"), int(CaptureFrameType::Dark));
     frameType_->addItem(tr("Flat"), int(CaptureFrameType::Flat));
@@ -376,11 +466,12 @@ MainWindow::MainWindow(QWidget *parent, bool enableSony)
     sequenceProgress->setTextVisible(false);
     sequenceProgress->setFixedHeight(4);
     sonyLayout->addWidget(sequenceProgress);
-    connect(captureMode_, &QComboBox::currentIndexChanged, this, [this](int index) {
+    static_cast<SegmentedSwitch *>(captureMode_)->requested = [this](int index) {
+        static_cast<SegmentedSwitch *>(captureMode_)->setCurrentIndex(index);
         sonyAcquisitionLayout_->setRowVisible(frameCount_, index == 1);
         sonyAcquisitionLayout_->setRowVisible(interval_, index == 1);
         sonyCaptureButton_->setText(index == 1 ? tr("Start sequence") : tr("Capture image"));
-    });
+    };
     side->addWidget(sonyControls_);
     side->addWidget(inspection_);
     sonyControls_->setVisible(false);
@@ -529,8 +620,10 @@ MainWindow::MainWindow(QWidget *parent, bool enableSony)
         if (sony_ && sonyLiveRequested_) static_cast<SonyCamera *>(sony_)->stopLiveView();
 #endif
         sonyLiveRequested_ = false;
+        sonyLiveConfirmed_ = false;
+        ++sonyLiveGeneration_;
         inspectingHistory_ = false;
-        liveButton_->setText(tr("Start live view"));
+        liveButton_->setChecked(false);
         if (latestImage_.isNull()) {
             imagePreview_->load(latestPath_);
             return;
@@ -569,7 +662,9 @@ MainWindow::MainWindow(QWidget *parent, bool enableSony)
         if (sony_ && sonyLiveRequested_) static_cast<SonyCamera *>(sony_)->stopLiveView();
 #endif
         sonyLiveRequested_ = false;
-        liveButton_->setText(tr("Start live view"));
+        sonyLiveConfirmed_ = false;
+        ++sonyLiveGeneration_;
+        liveButton_->setChecked(false);
         inspectingHistory_ = true;
         imagePreview_->load(path);
     });
@@ -587,18 +682,23 @@ MainWindow::MainWindow(QWidget *parent, bool enableSony)
             sonyCaptureButton_->setEnabled(sonyCaptureReady());
         });
         connect(liveButton_, &QPushButton::clicked, this, [this, sony] {
-            if (!connected_ || camera_ != sony_) return;
+            if (!connected_ || camera_ != sony_) { liveButton_->setChecked(sonyLiveConfirmed_); return; }
             sonyLiveRequested_ = !sonyLiveRequested_;
+            sonyLiveConfirmed_ = false;
+            liveButton_->setChecked(false);
+            ++sonyLiveGeneration_;
             inspection_->cancel();
             if (!sonyLiveRequested_) peakingButton_->setChecked(false);
-            peakingButton_->setEnabled(sonyLiveRequested_);
+            peakingButton_->setEnabled(false);
             liveInspectionTimer_.invalidate();
-            liveButton_->setText(sonyLiveRequested_ ? tr("Stop live view") : tr("Start live view"));
             if (sonyLiveRequested_) {
                 viewerTitle_->setText(tr("LIVE VIEW"));
                 viewer_->setText(tr("Waiting for live view…"));
+                liveButton_->setToolTip(tr("Waiting for the camera. Click to cancel."));
                 sony->startLiveView();
+                armSonyLiveViewTimeout();
             } else {
+                liveButton_->setToolTip(QString());
                 sony->stopLiveView();
                 if (!latestImage_.isNull()) {
                     image_ = latestImage_;
@@ -609,7 +709,7 @@ MainWindow::MainWindow(QWidget *parent, bool enableSony)
         });
         connect(sonyCaptureButton_, &QPushButton::clicked, this, [this] {
             if (!sonyCaptureReady()) return;
-            const int frames = captureMode_->currentIndex() == 1 ? frameCount_->value() : 1;
+            const int frames = static_cast<SegmentedSwitch *>(captureMode_)->currentIndex() == 1 ? frameCount_->value() : 1;
             const qint64 exposure = shutterDurationMs(confirmedPropertyValues_.value(QStringLiteral("shutter")), bulbDuration_->value());
             sequenceExposureMs_ = exposure;
             sequenceFrameType_ = static_cast<CaptureFrameType>(frameType_->currentData().toInt());
@@ -626,6 +726,7 @@ MainWindow::MainWindow(QWidget *parent, bool enableSony)
                 destinationButton_->setEnabled(false);
                 storageDestination_->setEnabled(false);
                 for (auto *control : propertyControls_) control->setEnabled(false);
+                for (auto *control : segmentedPropertyControls_) control->setEnabled(false);
             }
         });
         connect(sequenceStopButton_, &QPushButton::clicked, sequence_, &CaptureSequence::stop);
@@ -655,11 +756,19 @@ MainWindow::MainWindow(QWidget *parent, bool enableSony)
             storageDestination_->setEnabled(!shutdownRequested_ && connected_ && destinationSelectable_);
             for (auto it = propertyControls_.cbegin(); it != propertyControls_.cend(); ++it)
                 it.value()->setEnabled(!shutdownRequested_ && connected_ && propertySelectable_.value(it.key()));
+            for (auto it = segmentedPropertyControls_.cbegin(); it != segmentedPropertyControls_.cend(); ++it)
+                it.value()->setEnabled(!shutdownRequested_ && connected_ && propertySelectable_.value(it.key()));
             sequenceStatus_->setText(reason);
             log(reason);
         });
         connect(sony, &SonyCamera::liveViewFrame, this, [this, sony](const QImage &frame) {
             if (!shutdownRequested_ && camera_ == sony_ && connected_ && sonyLiveRequested_) {
+                if (!sonyLiveConfirmed_) {
+                    sonyLiveConfirmed_ = true;
+                    liveButton_->setChecked(true);
+                    liveButton_->setToolTip(QString());
+                    peakingButton_->setEnabled(true);
+                }
                 viewerTitle_->setText(tr("LIVE VIEW"));
                 if (peakingEnabled_) focusPeaking_->request(frame);
                 else { image_ = QPixmap::fromImage(frame); displayImage(); }
@@ -721,6 +830,10 @@ MainWindow::MainWindow(QWidget *parent, bool enableSony)
         });
         connect(sony, &SonyCamera::reconnectionChanged, this, [this](bool active) {
             sonyReconnecting_ = active;
+            if (!active && sonyCancelPending_ && !connected_) {
+                sonyLiveRequested_ = false;
+                ++sonyLiveGeneration_;
+            }
             if (!active) sonyCancelPending_ = false;
             updateConnectionControls();
         });
@@ -797,13 +910,23 @@ void MainWindow::attachBackend(CameraBackend *backend, bool simulated)
         duration_->setEnabled(!shutdownRequested_ && simulated && connected && !capturing_);
         liveButton_->setEnabled(!shutdownRequested_ && !simulated && connected && !sonyCapturePending_);
         if (!connected || simulated) {
+            sonyLiveConfirmed_ = false;
+            ++sonyLiveGeneration_;
+            liveButton_->setChecked(false);
+            liveButton_->setToolTip(QString());
             peakingButton_->setChecked(false);
             peakingButton_->setEnabled(false);
-        } else peakingButton_->setEnabled(sonyLiveRequested_);
+        } else {
+            peakingButton_->setEnabled(sonyLiveConfirmed_);
+            if (sonyLiveRequested_) {
+                liveButton_->setToolTip(tr("Waiting for the camera. Click to cancel."));
+                armSonyLiveViewTimeout();
+            }
+        }
         sonyCaptureButton_->setEnabled(sonyCaptureReady());
         if (!connected && !simulated && !sonyReconnecting_) {
             sonyLiveRequested_ = false;
-            liveButton_->setText(tr("Start live view"));
+            liveButton_->setChecked(false);
         }
         if (!connected) updateProperties({});
         if (image_.isNull()) viewer_->setText(connected && simulated ? tr("Capture a simulated frame to preview it here")
@@ -816,6 +939,13 @@ void MainWindow::attachBackend(CameraBackend *backend, bool simulated)
         if (camera_ == backend) updateProperties(properties);
     });
     connect(backend, &CameraBackend::errorOccurred, this, [this](const QString &message) {
+        for (auto it = pendingSegmentValues_.cbegin(); it != pendingSegmentValues_.cend(); ++it) {
+            if (auto *control = segmentedPropertyControls_.value(it.key(), nullptr)) {
+                control->setEnabled(connected_ && !shutdownRequested_ && !sequence_->active());
+                control->setToolTip(tr("Camera setting was not confirmed. Check the camera or lens and try again."));
+            }
+        }
+        pendingSegmentValues_.clear();
         statusBar()->showMessage(message, 8000);
         log(tr("Error: %1").arg(message));
     });
@@ -862,10 +992,29 @@ void MainWindow::updateConnectionControls()
     refreshButton_->setEnabled(selectable);
 }
 
+void MainWindow::armSonyLiveViewTimeout()
+{
+#ifdef ASTROSONY_HAS_SONY_SDK
+    const quint64 generation = ++sonyLiveGeneration_;
+    QTimer::singleShot(10000, this, [this, generation] {
+        if (generation != sonyLiveGeneration_ || !sonyLiveRequested_ || sonyLiveConfirmed_ || !connected_ || camera_ != sony_) return;
+        sonyLiveRequested_ = false;
+        liveButton_->setChecked(false);
+        liveButton_->setToolTip(QString());
+        peakingButton_->setEnabled(false);
+        static_cast<SonyCamera *>(sony_)->stopLiveView();
+        const auto message = tr("No live-view frame received. Check the camera and try again.");
+        viewer_->setText(message);
+        statusBar()->showMessage(message, 10000);
+        log(message);
+    });
+#endif
+}
+
 bool MainWindow::sonyCaptureReady() const
 {
     return !shutdownRequested_ && camera_ == sony_ && connected_ && destinationKnown_ &&
-           confirmedDestination_ != QLatin1String("Camera only") && !saveDirectory_.isEmpty() &&
+           (confirmedDestination_ == QLatin1String("Camera only") || !saveDirectory_.isEmpty()) &&
            !sonyCapturePending_ && !sequence_->active();
 }
 
@@ -883,6 +1032,7 @@ void MainWindow::updateProperties(const QList<CameraProperty> &allProperties)
     QList<CameraProperty> properties;
     bool foundDestination = false;
     for (const auto &property : allProperties) {
+        if (property.id == QLatin1String("liveViewQuality")) continue;
         if (property.id != QLatin1String("storageDestination")) { properties.append(property); continue; }
         foundDestination = true;
         confirmedDestination_ = property.value;
@@ -908,9 +1058,7 @@ void MainWindow::updateProperties(const QList<CameraProperty> &allProperties)
     if (!sequence_->active() && !sonyCapturePending_) {
         const auto cameraOnlyWarning = tr("Camera-only capture is unavailable: card recording cannot be confirmed.");
         const auto bothWarning = tr("Card recording cannot be confirmed; a sequence stops after one capture.");
-        if (confirmedDestination_ == QLatin1String("Camera only")) sequenceStatus_->setText(cameraOnlyWarning);
-        else if (confirmedDestination_ == QLatin1String("Computer + Camera")) sequenceStatus_->setText(bothWarning);
-        else if (sequenceStatus_->text() == cameraOnlyWarning || sequenceStatus_->text() == bothWarning)
+        if (sequenceStatus_->text() == cameraOnlyWarning || sequenceStatus_->text() == bothWarning)
             sequenceStatus_->setText(tr("Ready"));
     }
     sonyCaptureButton_->setEnabled(sonyCaptureReady());
@@ -925,8 +1073,15 @@ void MainWindow::updateProperties(const QList<CameraProperty> &allProperties)
     if (schema == propertySchema_) {
         for (const auto &property : properties) {
             confirmedPropertyValues_.insert(property.id, property.value);
-            propertySelectable_.insert(property.id, property.writable && property.choices.contains(property.value));
-            if (auto *control = propertyControls_.value(property.id, nullptr)) {
+            const bool segmented = property.id == QLatin1String("focus") || property.id == QLatin1String("fileType");
+            propertySelectable_.insert(property.id, property.writable && (segmented || property.choices.contains(property.value)));
+            if (auto *control = segmentedPropertyControls_.value(property.id, nullptr)) {
+                if (pendingSegmentValues_.value(property.id) == property.value) pendingSegmentValues_.remove(property.id);
+                refreshPropertySegment(static_cast<SegmentedSwitch *>(control), property,
+                                       !capturing_ && !shutdownRequested_ && !sequence_->active() &&
+                                       !pendingSegmentValues_.contains(property.id));
+                if (pendingSegmentValues_.contains(property.id)) control->setToolTip(tr("Waiting for camera confirmation."));
+            } else if (auto *control = propertyControls_.value(property.id, nullptr)) {
                 const QSignalBlocker blocker(control);
                 refreshPropertyCombo(control, property, !capturing_ && !shutdownRequested_ && !sequence_->active());
             } else if (auto *value = propertyValues_.value(property.id, nullptr)) {
@@ -941,14 +1096,33 @@ void MainWindow::updateProperties(const QList<CameraProperty> &allProperties)
         delete item;
     }
     propertyControls_.clear();
+    segmentedPropertyControls_.clear();
     propertyValues_.clear();
     confirmedPropertyValues_.clear();
+    pendingSegmentValues_.clear();
     propertySelectable_.clear();
     propertySchema_ = schema;
     for (const auto &property : properties) {
         confirmedPropertyValues_.insert(property.id, property.value);
-        propertySelectable_.insert(property.id, property.writable && property.choices.contains(property.value));
-        if (property.writable) {
+        const bool segmented = camera_ == sony_ && (property.id == QLatin1String("focus") || property.id == QLatin1String("fileType"));
+        propertySelectable_.insert(property.id, property.writable && (segmented || property.choices.contains(property.value)));
+        if (segmented) {
+            const bool focus = property.id == QLatin1String("focus");
+            auto *control = new SegmentedSwitch(focus ? tr("MF") : tr("RAW"), focus ? tr("AF") : tr("JPG"));
+            control->setObjectName(QStringLiteral("property_") + property.id);
+            refreshPropertySegment(control, property, !capturing_ && !shutdownRequested_ && !sequence_->active());
+            propertiesLayout_->addRow(focus ? tr("Focus") : tr("File format"), control);
+            segmentedPropertyControls_.insert(property.id, control);
+            control->requested = [this, control, id = property.id, focus](int index) {
+                const auto value = focus ? (index == 0 ? QStringLiteral("MF") : QStringLiteral("AF-C"))
+                                         : (index == 0 ? QStringLiteral("RAW") : QStringLiteral("JPEG"));
+                if (!camera_ || !connected_ || value == confirmedPropertyValues_.value(id)) return;
+                pendingSegmentValues_.insert(id, value);
+                control->setEnabled(false);
+                control->setToolTip(tr("Waiting for camera confirmation."));
+                camera_->setProperty(id, value);
+            };
+        } else if (property.writable) {
             auto *control = new CameraComboBox;
             control->setObjectName(QStringLiteral("property_") + property.id);
             refreshPropertyCombo(control, property, !capturing_ && !shutdownRequested_ && !sequence_->active());
@@ -995,7 +1169,7 @@ bool MainWindow::eventFilter(QObject *object, QEvent *event)
             scroll->widget()->isAncestorOf(widget)) {
             for (QWidget *control = widget; control && control != scroll->widget(); control = control->parentWidget()) {
                 if (qobject_cast<QComboBox *>(control) || qobject_cast<QAbstractSpinBox *>(control) ||
-                    qobject_cast<QAbstractSlider *>(control)) {
+                    qobject_cast<QAbstractSlider *>(control) || qobject_cast<QAbstractButton *>(control)) {
                     // Forward to the viewport so focused inputs never change the
                     // camera and the sidebar remains scrollable. Combo popups
                     // are separate windows and retain their normal wheel behavior.
@@ -1031,6 +1205,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
             sonyCaptureButton_->setEnabled(false);
             destinationButton_->setEnabled(false);
             for (auto *control : propertyControls_) control->setEnabled(false);
+            for (auto *control : segmentedPropertyControls_) control->setEnabled(false);
             status_->setText(tr("Closing · waiting for Sony SDK"));
             log(tr("Closing: waiting for Sony SDK disconnection and cleanup. The diagnostic log remains available."));
             simulator_->disconnectCamera();
