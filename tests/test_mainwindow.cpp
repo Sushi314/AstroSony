@@ -1,4 +1,5 @@
 #include "app/mainwindow.h"
+#include "app/togglegeometry.h"
 #include "core/camerabackend.h"
 #include "app/style.h"
 
@@ -9,6 +10,7 @@
 #include <QEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPainter>
 #include <QPixmap>
 #include <QPointer>
 #include <QProgressBar>
@@ -28,7 +30,36 @@ private slots:
     void simulatedCameraWorkflow();
     void responsiveSidebar();
     void focusedControlsForwardWheel();
+    void toggleGeometryAndScaling();
 };
+
+void MainWindowTest::toggleGeometryAndScaling()
+{
+    MainWindow window(nullptr, false);
+    window.show();
+    auto *toggle = window.findChild<QPushButton *>(QStringLiteral("crosshairButton"));
+    QVERIFY(toggle);
+    for (const bool checked : {false, true}) {
+        toggle->setChecked(checked);
+        const auto geometry = AstroSony::toggleGeometry(toggle->size(), checked);
+        QCOMPARE(geometry.thumb.size(), QSizeF(12, 12));
+        QCOMPARE(geometry.track.height(), qreal(16));
+        QCOMPARE(geometry.thumb.center().y(), geometry.track.center().y());
+        QCOMPARE(checked ? geometry.track.right() - geometry.thumb.right()
+                         : geometry.thumb.left() - geometry.track.left(), qreal(2));
+        for (const qreal scale : {1.0, 1.5, 2.0}) {
+            QImage rendered((QSizeF(toggle->size()) * scale).toSize(), QImage::Format_ARGB32_Premultiplied);
+            rendered.fill(Qt::transparent);
+            QPainter painter(&rendered);
+            painter.scale(scale, scale);
+            toggle->render(&painter);
+            painter.end();
+            const QColor thumb = rendered.pixelColor((geometry.thumb.center() * scale).toPoint());
+            QVERIFY2(thumb.red() > 180 && thumb.green() > 180 && thumb.blue() > 180,
+                     "The antialiased thumb must remain centered and visible at each display scale");
+        }
+    }
+}
 
 static void wheelOver(QWidget *target, int delta)
 {

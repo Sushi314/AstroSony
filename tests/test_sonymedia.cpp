@@ -29,6 +29,15 @@ extern "C" __declspec(dllimport) void FakeFocusIndication(int);
 extern "C" __declspec(dllimport) int FakeS1Writes();
 extern "C" __declspec(dllimport) int FakeS1Value();
 
+static bool supplyTemporaryRaw(AstroSony::SonyMediaSession &session)
+{
+    QFile file(QDir(session.pendingStagingDirectory()).filePath(QStringLiteral("DSC00001.ARW")));
+    if (!file.open(QIODevice::WriteOnly) || file.write("raw", 3) != 3) return false;
+    file.close();
+    session.transferCompleted(file.fileName(), 0xffffffffu);
+    return true;
+}
+
 class TestSonyMedia : public QObject {
     Q_OBJECT
 private slots:
@@ -60,6 +69,7 @@ private slots:
     void autofocusFailureDoesNotDisconnect();
     void focusReadFailureDoesNotReleaseShutter();
     void cardOnlyRequiresNotification();
+    void temporaryPairIncompleteIsRecoverable();
     void hostAndCardRequireBoth();
     void cameraEventDoesNotPrematurelyEndExposure();
     void cameraOnlySupportsThousandCaptures();
@@ -84,7 +94,8 @@ void TestSonyMedia::cameraOnlyWaitsForSelectedCardWriting()
     FakeCardWriting(SCRSDK::CrMediaSlotWritingState_ContentsWriting, SCRSDK::CrMediaSlotWritingState_ContentsWriting);
     AstroSony::SonyMediaSession session;
     QSignalSpy outcome(&session, &AstroSony::SonyMediaSession::captureOutcome);
-    session.capture(1, {}, {}, 0, false, true, true);
+    session.capture(1, {}, {QStringLiteral("arw")}, 0, false, true, true);
+    QVERIFY(supplyTemporaryRaw(session));
     session.cameraCaptureCompleted();
     QTest::qWait(250);
     QCOMPARE(outcome.count(), 0);
@@ -99,7 +110,8 @@ void TestSonyMedia::unknownCardSelectionWaitsForAllReportedSlots()
     FakeCardWriting(SCRSDK::CrMediaSlotWritingState_NotWriting, SCRSDK::CrMediaSlotWritingState_ContentsWriting);
     AstroSony::SonyMediaSession session;
     QSignalSpy outcome(&session, &AstroSony::SonyMediaSession::captureOutcome);
-    session.capture(1, {}, {}, 0, false, true, true);
+    session.capture(1, {}, {QStringLiteral("arw")}, 0, false, true, true);
+    QVERIFY(supplyTemporaryRaw(session));
     session.cameraCaptureCompleted();
     QTest::qWait(250);
     QCOMPARE(outcome.count(), 0);
@@ -114,7 +126,8 @@ void TestSonyMedia::unavailableCardWritingRecovers()
     FakeCardWriting(-2, -1);
     AstroSony::SonyMediaSession session;
     QSignalSpy outcome(&session, &AstroSony::SonyMediaSession::captureOutcome);
-    session.capture(1, {}, {}, 0, false, true, true);
+    session.capture(1, {}, {QStringLiteral("arw")}, 0, false, true, true);
+    QVERIFY(supplyTemporaryRaw(session));
     session.cameraCaptureCompleted();
     QTest::qWait(250);
     QCOMPARE(outcome.count(), 0);
@@ -129,7 +142,8 @@ void TestSonyMedia::cardWritingTimeoutIsUnknown()
     AstroSony::SonyMediaSession session;
     QSignalSpy outcome(&session, &AstroSony::SonyMediaSession::captureOutcome);
     QSignalSpy reset(&session, &AstroSony::SonyMediaSession::captureNeedsReset);
-    session.capture(1, {}, {}, 0, false, true, true);
+    session.capture(1, {}, {QStringLiteral("arw")}, 0, false, true, true);
+    QVERIFY(supplyTemporaryRaw(session));
     session.cameraCaptureCompleted();
     QTest::qWait(70);
     QCOMPARE(outcome.count(), 0);
@@ -147,7 +161,8 @@ void TestSonyMedia::omittedKnownCardWritingRecovers()
     FakeCardWriting(SCRSDK::CrMediaSlotWritingState_ContentsWriting, -1);
     AstroSony::SonyMediaSession session;
     QSignalSpy outcome(&session, &AstroSony::SonyMediaSession::captureOutcome);
-    session.capture(1, {}, {}, 0, false, true, true);
+    session.capture(1, {}, {QStringLiteral("arw")}, 0, false, true, true);
+    QVERIFY(supplyTemporaryRaw(session));
     FakeCardWriting(-1, -1); // Previously observed property vanished temporarily.
     session.cameraCaptureCompleted();
     QTest::qWait(250);
@@ -162,7 +177,8 @@ void TestSonyMedia::cardWritingReadFailureRecovers()
     FakeCardWriting(SCRSDK::CrMediaSlotWritingState_NotWriting, -1);
     AstroSony::SonyMediaSession session;
     QSignalSpy outcome(&session, &AstroSony::SonyMediaSession::captureOutcome);
-    session.capture(1, {}, {}, 0, false, true, true);
+    session.capture(1, {}, {QStringLiteral("arw")}, 0, false, true, true);
+    QVERIFY(supplyTemporaryRaw(session));
     FakePropertyGetError(true);
     session.cameraCaptureCompleted();
     QTest::qWait(250);
@@ -178,7 +194,8 @@ void TestSonyMedia::cancellingCardWritingWaitStopsPolling()
     AstroSony::SonyMediaSession session;
     QSignalSpy outcome(&session, &AstroSony::SonyMediaSession::captureOutcome);
     QSignalSpy reset(&session, &AstroSony::SonyMediaSession::captureNeedsReset);
-    session.capture(1, {}, {}, 0, false, true, true);
+    session.capture(1, {}, {QStringLiteral("arw")}, 0, false, true, true);
+    QVERIFY(supplyTemporaryRaw(session));
     session.cameraCaptureCompleted();
     QTest::qWait(70);
     session.cancelCapture();
@@ -227,7 +244,8 @@ void TestSonyMedia::finalCardShotMayUseRemainingCapacity()
     FakeCardWriting(SCRSDK::CrMediaSlotWritingState_ContentsWriting, -1);
     AstroSony::SonyMediaSession session;
     QSignalSpy outcome(&session, &AstroSony::SonyMediaSession::captureOutcome);
-    session.capture(1, {}, {}, 0, false, true, true);
+    session.capture(1, {}, {QStringLiteral("arw")}, 0, false, true, true);
+    QVERIFY(supplyTemporaryRaw(session));
     session.cameraCaptureCompleted();
     QTest::qWait(70);
     FakeCard(SCRSDK::CrRecordingMedia_Slot1, SCRSDK::CrSlotStatus_OK, 0);
@@ -405,13 +423,37 @@ void TestSonyMedia::cardOnlyRequiresNotification()
 {
     AstroSony::SonyMediaSession session;
     QSignalSpy outcome(&session, &AstroSony::SonyMediaSession::captureOutcome);
-    session.capture(1, {}, {}, 0, false, true, true);
-    QCOMPARE(FakeMediaSave(), 0);
-    QVERIFY(session.pendingStagingDirectory().isEmpty());
+    QSignalSpy transferred(&session, &AstroSony::SonyMediaSession::fileTransferred);
+    session.capture(1, {}, {QStringLiteral("arw")}, 0, false, true, true);
+    QVERIFY(supplyTemporaryRaw(session));
+    QCOMPARE(FakeMediaSave(), 1);
+    const QString staging = session.pendingStagingDirectory();
+    QVERIFY(QDir(staging).exists());
+    QVERIFY(QFileInfo::exists(QDir(staging).filePath(QStringLiteral("DSC00001.ARW"))));
     session.cameraCaptureCompleted(); // can arrive before shutter Up
     QCOMPARE(outcome.count(), 0);
     QTRY_COMPARE_WITH_TIMEOUT(outcome.count(), 1, 1000);
     QVERIFY(outcome.at(0).at(0).toBool()); // SDK confirms camera-memory completion, not independent card readback.
+    QVERIFY(!QDir(staging).exists());
+    QCOMPARE(transferred.count(), 0); // Private files must not enter Recent captures.
+}
+
+void TestSonyMedia::temporaryPairIncompleteIsRecoverable()
+{
+    AstroSony::SonyMediaSession session;
+    QSignalSpy outcome(&session, &AstroSony::SonyMediaSession::captureOutcome);
+    session.capture(1, {}, {QStringLiteral("arw"), QStringLiteral("jpg")}, 0, false, true, true);
+    const QString staging = session.pendingStagingDirectory();
+    QVERIFY(supplyTemporaryRaw(session));
+    session.cameraCaptureCompleted();
+    QTest::qWait(70);
+    QCOMPARE(outcome.count(), 0);
+    session.cancelCapture();
+    QCOMPARE(outcome.count(), 1);
+    QVERIFY(!outcome.first().first().toBool());
+    QFile raw(QDir(staging).filePath(QStringLiteral("DSC00001.ARW")));
+    QVERIFY(raw.open(QIODevice::ReadOnly));
+    QCOMPARE(raw.readAll(), QByteArray("raw"));
 }
 
 void TestSonyMedia::hostAndCardRequireBoth()
@@ -436,7 +478,8 @@ void TestSonyMedia::cameraEventDoesNotPrematurelyEndExposure()
 {
     AstroSony::SonyMediaSession session;
     QSignalSpy outcome(&session, &AstroSony::SonyMediaSession::captureOutcome);
-    session.capture(1, {}, {}, 200, false, true, true);
+    session.capture(1, {}, {QStringLiteral("arw")}, 200, false, true, true);
+    QVERIFY(supplyTemporaryRaw(session));
     session.cameraCaptureCompleted(); // Too early for a 200 ms exposure.
     QTest::qWait(170);
     QCOMPARE(outcome.count(), 0);
@@ -444,7 +487,8 @@ void TestSonyMedia::cameraEventDoesNotPrematurelyEndExposure()
     QCOMPARE(outcome.count(), 1);
     QVERIFY(outcome.last().first().toBool());
 
-    session.capture(1, {}, {}, 150, true, true, true);
+    session.capture(1, {}, {QStringLiteral("arw")}, 150, true, true, true);
+    QVERIFY(supplyTemporaryRaw(session));
     session.cameraCaptureCompleted(); // A captured event cannot finish a held BULB exposure.
     QTRY_COMPARE_WITH_TIMEOUT(FakeMediaUp(), 2, 1000);
     QCOMPARE(outcome.count(), 1);
@@ -460,7 +504,8 @@ void TestSonyMedia::cameraOnlySupportsThousandCaptures()
     auto *release = session.findChild<QTimer *>(QStringLiteral("sonyShutterRelease"));
     QVERIFY(release);
     for (int i = 0; i != 1000; ++i) {
-        session.capture(1, {}, {}, 0, false, true, true);
+        session.capture(1, {}, {QStringLiteral("arw")}, 0, false, true, true);
+    QVERIFY(supplyTemporaryRaw(session));
         QVERIFY(QMetaObject::invokeMethod(release, "timeout", Qt::DirectConnection));
         session.cameraCaptureCompleted();
         QCOMPARE(outcome.count(), 1);
@@ -469,8 +514,8 @@ void TestSonyMedia::cameraOnlySupportsThousandCaptures()
     }
     QCOMPARE(FakeMediaDown(), 1000);
     QCOMPARE(FakeMediaUp(), 1000);
-    QCOMPARE(FakeMediaSave(), 0);
-    QVERIFY(session.pendingStagingDirectory().isEmpty());
+    QCOMPARE(FakeMediaSave(), 1000);
+    QVERIFY(!QDir(session.pendingStagingDirectory()).exists());
 }
 
 void TestSonyMedia::dualDestinationSupportsRepeatedCaptures()
@@ -720,12 +765,12 @@ void TestSonyMedia::pairedFilesUseExposureDateAndCollisionSuffix()
     session.transferCompleted(QDir(staging).filePath(QStringLiteral("DSC01262.ARW")), 0xffffffffu);
     QTRY_COMPARE_WITH_TIMEOUT(outcome.count(), 1, 1000);
     QCOMPARE(outcome.first().first().toBool(), true);
-    QVERIFY(QFileInfo::exists(QDir(oldDirectory).filePath(QStringLiteral("DSC01262_Light_1.ARW"))));
-    QVERIFY(QFileInfo::exists(QDir(oldDirectory).filePath(QStringLiteral("DSC01262_Light_1.JPG"))));
+    QVERIFY(QFileInfo::exists(QDir(oldDirectory).filePath(QStringLiteral("DSC01263_Light.ARW"))));
+    QVERIFY(QFileInfo::exists(QDir(oldDirectory).filePath(QStringLiteral("DSC01263_Light.JPG"))));
     QVERIFY(!QDir(staging).exists());
     QVERIFY(old.open(QIODevice::ReadOnly));
     QCOMPARE(old.readAll(), QByteArray("old"));
-    QFile actual(QDir(oldDirectory).filePath(QStringLiteral("DSC01262_Light_1.ARW")));
+    QFile actual(QDir(oldDirectory).filePath(QStringLiteral("DSC01263_Light.ARW")));
     QVERIFY(actual.open(QIODevice::ReadOnly));
     QCOMPARE(actual.readAll(), QByteArray("raw bytes"));
     QTRY_COMPARE_WITH_TIMEOUT(FakeMediaUp(), 1, 1000);
@@ -737,7 +782,7 @@ void TestSonyMedia::pairedFilesUseExposureDateAndCollisionSuffix()
     raw.close();
     session.transferCompleted(raw.fileName(), 0xffffffffu);
     QTRY_COMPARE_WITH_TIMEOUT(outcome.count(), 2, 1000);
-    QVERIFY(QFileInfo::exists(tmp.filePath(QStringLiteral("2026-01-01/DSC01263_Light.ARW"))));
+    QVERIFY(QFileInfo::exists(tmp.filePath(QStringLiteral("2026-01-01/DSC01264_Light.ARW"))));
     session.stopForDisconnect();
 }
 

@@ -59,6 +59,16 @@ add_executable(AstroSony WIN32
     src/app/style.h)
 target_link_libraries(AstroSony PRIVATE astrosony_core Qt6::Gui Qt6::Widgets)
 
+# This manually invoked utility uses the actual SDK backend and is deliberately
+# not registered with CTest. It performs no camera operations unless explicitly
+# acknowledged on its command line.
+if(ASTROSONY_SONY_SDK_ROOT)
+    add_executable(astrosony_hardware_test tools/hardwaretest.cpp)
+    target_link_libraries(astrosony_hardware_test PRIVATE astrosony_core Qt6::Core)
+    set_target_properties(astrosony_hardware_test PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/hardware-test")
+endif()
+
 # Deploy the matching Qt runtime alongside each Windows executable so the
 # application and tests do not depend on a Qt installation being on PATH.
 if(WIN32)
@@ -79,6 +89,9 @@ if(WIN32)
     endfunction()
     astrosony_deploy_qt(AstroSony)
     if(ASTROSONY_SONY_SDK_ROOT)
+        astrosony_deploy_qt(astrosony_hardware_test)
+    endif()
+    if(ASTROSONY_SONY_SDK_ROOT)
         function(astrosony_deploy_sony target)
             add_custom_command(TARGET ${target} POST_BUILD
                 COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:${target}>/CrAdapter"
@@ -90,6 +103,7 @@ if(WIN32)
                 VERBATIM)
         endfunction()
         astrosony_deploy_sony(AstroSony)
+        astrosony_deploy_sony(astrosony_hardware_test)
     endif()
 endif()
 

@@ -183,6 +183,11 @@ public:
 
     void disconnectCamera()
     {
+        if (deferredCapture_) {
+            deferredCapture_ = false;
+            emit captureOutcome(false);
+            emit captureStateChanged(false, QStringLiteral("Capture cancelled before destination confirmation."));
+        }
         wantsLiveView_ = false;
         media_->stopForDisconnect();
         const bool wasRetrying = retrying_;
@@ -236,12 +241,19 @@ public:
         }
         const PropertyDefinition *definition = nullptr;
         for (const auto &candidate : propertyDefinitions)
-            if (id == QLatin1String(candidate.id)) { definition = &candidate; break; }
+            if (id == QLatin1String(candidate.id) ||
+                (id == QLatin1String("physicalStorageDestination") && candidate.kind == PropertyKind::StorageDestination)) { definition = &candidate; break; }
         if (!definition || definition->kind == PropertyKind::Battery) {
             emit errorOccurred(QStringLiteral("This Sony setting is not writable."));
             return;
         }
 
+        // Camera only is an AstroSony transfer policy: the camera must record
+        // to both destinations so a completed host transfer can synchronize
+        // the next exposure. Never claim this mode until SDK readback agrees.
+        const bool destinationRequest = id == QLatin1String("storageDestination") || id == QLatin1String("physicalStorageDestination");
+        const bool temporaryRequest = id == QLatin1String("storageDestination") && value == QLatin1String("Camera only");
+        const QString sdkValue = temporaryRequest ? QStringLiteral("Computer + Camera") : value;
         SCRSDK::CrDeviceProperty *properties = nullptr;
         CrInt32 count = 0;
         const auto result = SCRSDK::GetDeviceProperties(handle_, &properties, &count);
@@ -255,9 +267,13 @@ public:
                 const auto bytes = property.GetValues() && size <= 1048576
                     ? QByteArray(reinterpret_cast<const char *>(property.GetValues()), static_cast<qsizetype>(size)) : QByteArray();
                 const auto values = SonyPropertyValues::decodeChoices(property.GetValueType(), bytes);
-                const auto raw = SonyPropertyValues::findChoice(definition->kind, values, value);
+                const auto raw = SonyPropertyValues::findChoice(definition->kind, values, sdkValue);
                 if (!raw) break;
-                if (property.GetCurrentValue() == *raw) { sent = true; break; }
+                if (property.GetCurrentValue() == *raw) {
+                    if (destinationRequest) temporaryOnly_ = temporaryRequest;
+                    sent = true;
+                    break;
+                }
                 const auto requested = *raw;
                 property.SetCurrentValue(requested);
                 const auto writeResult = SCRSDK::SetDeviceProperty(handle_, &property);
@@ -267,6 +283,7 @@ public:
                 } else {
                     pendingProperty_ = id;
                     pendingValue_ = requested;
+                    if (destinationRequest) pendingTemporaryOnly_ = temporaryRequest;
                     pendingTimer_.start();
                     sent = true;
                 }
@@ -278,6 +295,8 @@ public:
             emit diagnosticMessage(QStringLiteral("Sony ReleaseDeviceProperties() returned %1").arg(sdkError(release)));
         }
         if (!sent) emit errorOccurred(QStringLiteral("Sony setting is unavailable, read-only, or no longer supports that value."));
+        if (temporaryRequest && sent)
+            emit diagnosticMessage(QStringLiteral("Camera only uses camera + computer recording and removes each verified temporary computer transfer."));
         // Never claim the request succeeded before a subsequent SDK readback.
         refreshProperties();
     }
@@ -315,6 +334,22 @@ public:
         // Settings can be changed on the camera itself without a timely callback.
         // Read immediately before capture so safety checks do not use stale values.
         if (state_ == State::Connected && handle_ && pendingProperty_.isEmpty()) refreshProperties();
+        // An already camera-only configured device can be encountered on
+        // connection. Switch it to dual recording and wait for readback before
+        // issuing any shutter command.
+        if (state_ == State::Connected && destinationKnown_ && cardRequired_ && !hostTransferEnabled_ && pendingProperty_.isEmpty()) {
+            deferredCapture_ = true;
+            deferredDirectory_ = directory;
+            deferredBulbSeconds_ = bulbSeconds;
+            deferredFrameType_ = frameType;
+            setProperty(QStringLiteral("storageDestination"), QStringLiteral("Camera only"));
+            if (deferredCapture_ && pendingProperty_.isEmpty()) {
+                deferredCapture_ = false;
+                if (temporaryOnly_ && hostTransferEnabled_) captureToDirectory(directory, bulbSeconds, frameType);
+                else reject(QStringLiteral("Camera only requires confirmed Computer + Camera recording for temporary transfer."));
+            }
+            return;
+        }
         if (shutterBulb_) {
             emit diagnosticMessage(QStringLiteral("Timed BULB requested: %1 seconds").arg(bulbSeconds));
             const char *timerStatus = bulbTimer_ == BulbTimer::Unsupported ? "unsupported on ILCE-7M4" :
@@ -371,10 +406,18 @@ public:
                 if (!longExposureNrKnown_)
                     emit diagnosticMessage(QStringLiteral("Long-exposure noise reduction status unavailable; check the camera menu. If enabled, transfer may be delayed."));
             }
-            media_->capture(handle_, directory, expected, shutterBulb_ ? qint64(bulbSeconds) * 1000 : shutterExposureMs_, shutterBulb_, !hostTransferEnabled_, cardRequired_, frameType);
+            media_->capture(handle_, directory, expected, shutterBulb_ ? qint64(bulbSeconds) * 1000 : shutterExposureMs_, shutterBulb_, temporaryOnly_, cardRequired_, frameType);
         }
     }
-    void cancelExposure() { media_->cancelCapture(); }
+    void cancelExposure() {
+        if (deferredCapture_) {
+            deferredCapture_ = false;
+            emit captureOutcome(false);
+            emit captureStateChanged(false, QStringLiteral("Capture cancelled before destination confirmation."));
+            return;
+        }
+        media_->cancelCapture();
+    }
 
 signals:
     void camerasDiscovered(const QList<AstroSony::CameraInfo> &cameras);
@@ -459,6 +502,10 @@ private:
                     emit diagnosticMessage(QStringLiteral("Long-exposure noise reduction property value: %1%2").arg(p.GetCurrentValue()).arg(p.GetCurrentValue() == SCRSDK::CrLongExposureNR_On ? QStringLiteral(" (enabled; transfer may be delayed)") : QString()));
                 } else if (p.GetCode() == SCRSDK::CrDeviceProperty_StillImageStoreDestination) {
                     const auto destination = p.GetCurrentValue();
+                    if ((pendingProperty_ == QLatin1String("storageDestination") || pendingProperty_ == QLatin1String("physicalStorageDestination")) && destination == pendingValue_)
+                        temporaryOnly_ = pendingTemporaryOnly_;
+                    else if (pendingProperty_ != QLatin1String("storageDestination") && pendingProperty_ != QLatin1String("physicalStorageDestination") && destination != SCRSDK::CrStillImageStoreDestination_HostPCAndMemoryCard)
+                        temporaryOnly_ = false;
                     destinationKnown_ = destination >= SCRSDK::CrStillImageStoreDestination_HostPC &&
                                         destination <= SCRSDK::CrStillImageStoreDestination_HostPCAndMemoryCard;
                     hostTransferEnabled_ = destination == SCRSDK::CrStillImageStoreDestination_HostPC ||
@@ -510,6 +557,8 @@ private:
                         if (display != QStringLiteral("Unavailable") && !display.startsWith(QStringLiteral("Unknown (")) &&
                             SonyPropertyValues::findChoice(definition.kind, values, display) && !choices.contains(display)) choices.append(display);
                     }
+                    if (definition.kind == PropertyKind::StorageDestination && choices.contains(QStringLiteral("Computer + Camera"))
+                        && !choices.contains(QStringLiteral("Camera only"))) choices.append(QStringLiteral("Camera only"));
                     const QString id = QString::fromLatin1(definition.id);
                     const bool writable = definition.kind != PropertyKind::Battery && property.IsSetEnableCurrentValue() && !choices.isEmpty();
                     if (definition.kind == PropertyKind::LiveViewQuality) {
@@ -519,9 +568,15 @@ private:
                         if (id == pendingProperty_ && property.GetCurrentValue() == pendingValue_) confirmed = true;
                         break; // Quality is automatic and is not exposed as a control.
                     }
-                    updated.append({id, QString::fromLatin1(definition.label),
-                                    SonyPropertyValues::format(definition.kind, property.GetCurrentValue()), choices, writable});
+                    const QString current = definition.kind == PropertyKind::StorageDestination && temporaryOnly_
+                        ? QStringLiteral("Camera only") : SonyPropertyValues::format(definition.kind, property.GetCurrentValue());
+                    updated.append({id, QString::fromLatin1(definition.label), current, choices, writable});
                     if (id == pendingProperty_ && property.GetCurrentValue() == pendingValue_) confirmed = true;
+                    if (definition.kind == PropertyKind::StorageDestination) {
+                        updated.append({QStringLiteral("physicalStorageDestination"), QStringLiteral("Camera recording destination"),
+                                        SonyPropertyValues::format(definition.kind, property.GetCurrentValue()), choices, writable});
+                        if (pendingProperty_ == QLatin1String("physicalStorageDestination") && property.GetCurrentValue() == pendingValue_) confirmed = true;
+                    }
                     break;
                 }
             }
@@ -542,9 +597,17 @@ private:
             if (confirmed) {
                 emit diagnosticMessage(QStringLiteral("Sony setting %1 confirmed by readback.").arg(pendingProperty_));
                 pendingProperty_.clear();
+                if (deferredCapture_) {
+                    deferredCapture_ = false;
+                    const auto directory = deferredDirectory_;
+                    const auto seconds = deferredBulbSeconds_;
+                    const auto frameType = deferredFrameType_;
+                    QTimer::singleShot(0, this, [this, directory, seconds, frameType] { captureToDirectory(directory, seconds, frameType); });
+                }
             } else if (pendingTimer_.hasExpired(3000)) {
                 emit errorOccurred(QStringLiteral("Sony did not confirm the %1 setting; the displayed value is the last camera readback.").arg(pendingProperty_));
                 pendingProperty_.clear();
+                if (deferredCapture_) { deferredCapture_ = false; emit captureOutcome(false); }
             } else propertyTimer_->start(500);
         }
         scheduleLiveViewQuality();
@@ -770,6 +833,7 @@ private:
             }
             propertyTimer_->stop();
             pendingProperty_.clear();
+            if (deferredCapture_) { deferredCapture_ = false; emit captureOutcome(false); }
             media_->stopForDisconnect();
             shutterKnown_ = hostTransferEnabled_ = false;
             emit propertiesChanged({});
@@ -787,6 +851,7 @@ private:
                 transition(State::Disconnecting);
                 propertyTimer_->stop();
                 pendingProperty_.clear();
+                if (deferredCapture_) { deferredCapture_ = false; emit captureOutcome(false); }
                 media_->stopForDisconnect();
                 shutterKnown_ = hostTransferEnabled_ = false;
                 emit propertiesChanged({});
@@ -852,6 +917,11 @@ private:
     qint64 shutterExposureMs_ = 0;
     bool hostTransferEnabled_ = false;
     bool destinationKnown_ = false, cardRequired_ = false;
+    bool temporaryOnly_ = false, pendingTemporaryOnly_ = false;
+    bool deferredCapture_ = false;
+    QString deferredDirectory_;
+    int deferredBulbSeconds_ = 0;
+    CaptureFrameType deferredFrameType_ = CaptureFrameType::Light;
     QString cardProblem_;
     bool qualityWritable_ = false, qualityRequestScheduled_ = false;
     QElapsedTimer qualityAttemptClock_;

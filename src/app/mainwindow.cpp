@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "togglegeometry.h"
 #include "imageviewer.h"
 #include "inspectioncontrols.h"
 #include "core/capturesequence.h"
@@ -113,10 +114,11 @@ protected:
         const QColor track = !isEnabled() ? QColor("#25282d") : isChecked() ? QColor("#416e99") : QColor("#30343a");
         painter.setPen(hasFocus() ? QColor("#83b1dd") : QColor("#474c54"));
         painter.setBrush(track);
-        painter.drawRoundedRect(QRectF(1, 2, width()-2, height()-4), 9, 9);
+        const auto geometry = AstroSony::toggleGeometry(size(), isChecked());
+        painter.drawRoundedRect(geometry.track, geometry.track.height() / 2, geometry.track.height() / 2);
         painter.setPen(Qt::NoPen);
         painter.setBrush(isEnabled() ? QColor("#e0e7ef") : QColor("#666b73"));
-        painter.drawEllipse(QRectF(isChecked() ? width()-17.0 : 4.0, 5, 12, 12));
+        painter.drawEllipse(geometry.thumb);
     }
 };
 
@@ -1032,7 +1034,7 @@ void MainWindow::updateProperties(const QList<CameraProperty> &allProperties)
     QList<CameraProperty> properties;
     bool foundDestination = false;
     for (const auto &property : allProperties) {
-        if (property.id == QLatin1String("liveViewQuality")) continue;
+        if (property.id == QLatin1String("liveViewQuality") || property.id == QLatin1String("physicalStorageDestination")) continue;
         if (property.id != QLatin1String("storageDestination")) { properties.append(property); continue; }
         foundDestination = true;
         confirmedDestination_ = property.value;

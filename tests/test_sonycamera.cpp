@@ -27,6 +27,7 @@ extern "C" __declspec(dllimport) void FakeDisconnectedCode(unsigned int);
 extern "C" __declspec(dllimport) void FakeErrorCode(unsigned int);
 extern "C" __declspec(dllimport) void FakeWarningCode(unsigned int);
 extern "C" __declspec(dllimport) void FakePropertyReset();
+extern "C" __declspec(dllimport) void FakePropertyFileType(unsigned int);
 extern "C" __declspec(dllimport) void FakeStorage(int, int, int);
 extern "C" __declspec(dllimport) void FakeAutofocus(int, int, int, int);
 extern "C" __declspec(dllimport) int FakeS1Writes();
@@ -67,6 +68,7 @@ void SonyCameraTest::cameraOnlyUsesCapturedEvent()
 {
     FakeReset(); FakePropertyReset();
     FakeStorage(2, 1, 7);
+    FakePropertyFileType(1);
     FakeAutofocus(SCRSDK::CrFocus_AF_S, SCRSDK::CrAFWithShutter_On,
                   SCRSDK::CrPrioritySetInAF_AF, SCRSDK::CrFocusIndicator_Focused_AF_S);
     SonyCamera camera;
@@ -81,11 +83,13 @@ void SonyCameraTest::cameraOnlyUsesCapturedEvent()
     QTRY_COMPARE(FakeMediaUp(), 1);
     QCOMPARE(outcome.size(), 0);
     FakeWarningCode(SCRSDK::CrNotify_Captured_Event);
-    QTRY_COMPARE(outcome.size(), 1);
-    QVERIFY(outcome.first().at(0).toBool());
-    QCOMPARE(FakeMediaSave(), 0);
+    QTest::qWait(150);
+    QCOMPARE(outcome.size(), 0); // The camera event alone cannot complete the temporary transfer.
+    QCOMPARE(FakeMediaSave(), 1);
     QCOMPARE(FakeS1Writes(), 2);
-    camera.disconnectCamera(); QTRY_VERIFY(FakeCalls() & 8); FakeDisconnected();
+    camera.cancelCapture(); QTRY_COMPARE(outcome.size(), 1);
+    QVERIFY(!outcome.first().at(0).toBool());
+    QTRY_VERIFY(FakeCalls() & 8); FakeDisconnected();
 }
 
 void SonyCameraTest::initializationFailure()

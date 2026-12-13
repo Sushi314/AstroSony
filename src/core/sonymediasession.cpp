@@ -138,7 +138,6 @@ void SonyMediaSession::capture(SCRSDK::CrDeviceHandle handle, const QString &dir
         }
     });
     QString captureDirectory;
-    if (!cameraOnly) {
     const QString stagingRoot = QDir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation))
                                     .filePath(QStringLiteral("capture-staging"));
     if (!QDir().mkpath(stagingRoot)) {
@@ -164,7 +163,6 @@ void SonyMediaSession::capture(SCRSDK::CrDeviceHandle handle, const QString &dir
     const auto save = SonyMedia::setSaveDirectory(handle, captureDirectory);
     if (!save.ok()) { reportError(save); emit captureOutcome(false); return; }
     transferDirectories_.append(captureDirectory);
-    }
     const QDate exposureDate = dateProvider_();
     if (!exposureDate.isValid()) {
         emit errorOccurred(tr("Could not determine the local capture date."));
@@ -241,7 +239,7 @@ void SonyMediaSession::capture(SCRSDK::CrDeviceHandle handle, const QString &dir
                            + transferAllowanceMs;
     captureTimer_.start(static_cast<int>(timeoutMs));
     emit captureStateChanged(true, bulb ? tr("BULB exposure in progress.") :
-                             cameraOnly ? tr("Waiting for camera capture completion.") : tr("Waiting for capture transfer."));
+                             tr("Waiting for capture transfer."));
     pressedHandle_ = handle;
     if (bulb) {
         const qint64 offsetMs = exposureClock.elapsed();
@@ -662,12 +660,47 @@ void SonyMediaSession::transferCompleted(const QString &filename, CrInt32u type)
 void SonyMediaSession::finishIfTransfersComplete()
 {
     if (!capturePending_ || pressedHandle_ || (cardRequired_ && (!cardCaptured_ || !cardReady_))
-        || (!cameraOnly_ && (expectedExtensions_.isEmpty()
-                             || !receivedExtensions_.contains(expectedExtensions_)))) return;
+        || expectedExtensions_.isEmpty() || !receivedExtensions_.contains(expectedExtensions_)) return;
     captureTimer_.stop();
     cardWritingTimer_.stop();
     capturePending_ = false;
-    const bool hostSaved = cameraOnly_ || organizeCompletedFiles();
+    bool hostSaved = false;
+    if (cameraOnly_) {
+        // Download completion is necessary but an empty or missing file cannot
+        // confirm a transfer. Never remove other files in this staging folder.
+        hostSaved = true;
+        for (const auto &path : receivedFiles_) {
+            const QFileInfo file(path);
+            if (!file.isFile() || file.isSymLink() || file.size() <= 0 || file.absolutePath() != pendingDirectory_) {
+                hostSaved = false;
+                break;
+            }
+            QFile transfer(path);
+            qint64 bytesRead = 0;
+            if (!transfer.open(QIODevice::ReadOnly)) { hostSaved = false; break; }
+            while (bytesRead < file.size()) {
+                const QByteArray bytes = transfer.read(qMin(qint64(1024 * 1024), file.size() - bytesRead));
+                if (bytes.isEmpty()) { hostSaved = false; break; }
+                bytesRead += bytes.size();
+            }
+            if (transfer.error() != QFileDevice::NoError || bytesRead != file.size() || transfer.size() != file.size()) hostSaved = false;
+            if (!hostSaved) break;
+        }
+        if (hostSaved) {
+            for (const auto &path : receivedFiles_) {
+                if (!QFile::remove(path)) { hostSaved = false; break; }
+            }
+        }
+        if (hostSaved) {
+            QDir().rmdir(pendingDirectory_);
+            transferDirectories_.removeAll(pendingDirectory_);
+            emit diagnosticMessage(tr("Temporary camera-only transfer callback and complete local read verified; removed temporary file. Camera card file was not independently read back."));
+        } else {
+            emit errorOccurred(tr("The temporary transfer could not be verified or removed. Files remain for recovery at %1.").arg(pendingDirectory_));
+        }
+    } else {
+        hostSaved = organizeCompletedFiles();
+    }
     // The SDK documents an image saved to camera memory; this event carries
     // neither a capture ID nor independent SD-card file readback.
     const bool success = hostSaved;
@@ -722,24 +755,59 @@ bool SonyMediaSession::organizeCompletedFiles()
                            .arg(destination, pendingDirectory_));
         return false;
     }
+    // Serialize our own scan/copy transactions across AstroSony processes.
+    // The copy operation still independently refuses to overwrite a target.
+    const QString lockBase = hostCaptureStatePath(pendingDestination_);
+    if (lockBase.isEmpty() || !QDir().mkpath(QFileInfo(lockBase).absolutePath())) {
+        emit errorOccurred(tr("Could not prepare the capture filename lock. Staged files remain at %1.")
+                               .arg(pendingDirectory_));
+        return false;
+    }
+    QLockFile finalizationLock(lockBase + QStringLiteral(".finalize.lock"));
+    finalizationLock.setStaleLockTime(0);
+    if (!finalizationLock.tryLock(5000)) {
+        emit errorOccurred(tr("Could not lock the capture destination. Staged files remain at %1.")
+                               .arg(pendingDirectory_));
+        return false;
+    }
     // The shared index preserves RAW/JPEG pairing. QFile::copy still refuses
     // to overwrite if another process creates a file after this check.
-    const QStringList targets = captureTargetPaths(receivedFiles_.values(), destination, pendingFrameType_);
+    QStringList targets;
+    if (cardRequired_) {
+        // Keep the SDK-provided name for a camera-and-computer transfer.
+        targets = captureTargetPaths(receivedFiles_.values(), destination, pendingFrameType_);
+    } else {
+        // The SDK host-only transfer name can restart on every connection. An
+        // advancing SDK number remains unchanged; reserve a persistent host
+        // number if the SDK name would move backwards or collide.
+        const QString statePath = hostCaptureStatePath(pendingDestination_);
+        const auto name = hostCaptureTargetPaths(receivedFiles_.values(), destination,
+                                                 pendingDestination_, statePath, pendingFrameType_);
+        if (!name.error.isEmpty()) {
+            emit errorOccurred(tr("Host filename allocation failed: %1 Staged files remain at %2.")
+                                   .arg(name.error, pendingDirectory_));
+            return false;
+        }
+        targets = name.targets;
+        const QString sdkStem = QFileInfo(receivedFiles_.first()).completeBaseName();
+        emit diagnosticMessage(!name.reserved
+            ? tr("SDK filename stem %1 retained; persistent host numbering is unavailable for this name.").arg(sdkStem)
+            : name.stem == sdkStem
+            ? tr("SDK filename stem %1 retained; host numbering reservation recorded.").arg(sdkStem)
+            : tr("Host-generated filename stem %1 (SDK transfer stem: %2).").arg(name.stem, sdkStem));
+    }
     if (targets.size() != receivedFiles_.size()) {
         emit errorOccurred(tr("No available filename was found. Staged files remain at %1.").arg(pendingDirectory_));
         return false;
     }
-    QStringList copied;
     int i = 0;
     for (const QString &source : receivedFiles_) {
         const QString target = targets.at(i++);
         if (!QFile::copy(source, target)) {
-            for (const auto &file : copied) QFile::remove(file);
-            emit errorOccurred(tr("Could not copy %1 without overwriting an existing file. Staged files remain at %2.")
+            emit errorOccurred(tr("Could not copy %1 without overwriting an existing file. Staged files remain at %2; earlier copies may remain in the destination.")
                                .arg(source, pendingDirectory_));
             return false;
         }
-        copied.append(target);
         QFile original(source), copy(target);
         bool matches = original.open(QIODevice::ReadOnly) && copy.open(QIODevice::ReadOnly)
                        && original.size() > 0 && original.size() == copy.size();
@@ -749,8 +817,8 @@ bool SonyMediaSession::organizeCompletedFiles()
         }
         if (!matches || original.error() != QFileDevice::NoError || copy.error() != QFileDevice::NoError) {
             original.close(); copy.close();
-            for (const auto &file : copied) QFile::remove(file);
-            emit errorOccurred(tr("Copy verification failed. Staged files remain at %1.").arg(pendingDirectory_));
+            emit errorOccurred(tr("Copy verification failed for %1. Staged files remain at %2; unverified copies may remain in the destination.")
+                                   .arg(target, pendingDirectory_));
             return false;
         }
     }

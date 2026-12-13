@@ -40,6 +40,7 @@ private slots:
     void storageChoicesAndReadback();
     void liveQualityCapabilities();
     void selectedCardProblems();
+    void nativeCameraOnlyDestinationCaptureExactlyOnce();
 };
 
 static CameraProperty findProperty(const QSignalSpy &spy, const QString &id)
@@ -72,28 +73,30 @@ void SonyPropertiesTest::storageChoicesAndReadback()
     QTRY_COMPARE(FakePropertyWrites(), 1);
     QTRY_COMPARE(findProperty(settings, QStringLiteral("storageDestination")).value, QStringLiteral("Camera only"));
     camera.setProperty(QStringLiteral("storageDestination"), QStringLiteral("Computer + Camera"));
-    QTRY_COMPARE(FakePropertyWrites(), 2);
     QTRY_COMPARE(findProperty(settings, QStringLiteral("storageDestination")).value, QStringLiteral("Computer + Camera"));
+    QCOMPARE(FakePropertyWrites(), 1); // SDK already uses both destinations.
     camera.setProperty(QStringLiteral("storageDestination"), QStringLiteral("Unsupported"));
     QTRY_VERIFY(!errors.isEmpty());
-    QCOMPARE(FakePropertyWrites(), 2);
+    QCOMPARE(FakePropertyWrites(), 1);
     errors.clear();
-    FakeStorage(3, 1, 5); // Camera no longer advertises Camera only.
+    FakeStorage(3, 1, 5); // Only dual recording is required for virtual Camera only.
     camera.setProperty(QStringLiteral("storageDestination"), QStringLiteral("Camera only"));
-    QTRY_VERIFY(!errors.isEmpty());
-    QCOMPARE(FakePropertyWrites(), 2);
+    QTRY_COMPARE(findProperty(settings, QStringLiteral("storageDestination")).value, QStringLiteral("Camera only"));
+    QCOMPARE(FakePropertyWrites(), 1);
+    camera.setProperty(QStringLiteral("storageDestination"), QStringLiteral("Computer + Camera"));
+    QTRY_COMPARE(findProperty(settings, QStringLiteral("storageDestination")).value, QStringLiteral("Computer + Camera"));
     errors.clear();
     FakeStorage(3, 0, 7); // Camera reports a read-only destination.
     camera.setProperty(QStringLiteral("storageDestination"), QStringLiteral("Computer only"));
     QTRY_VERIFY(!errors.isEmpty());
-    QCOMPARE(FakePropertyWrites(), 2);
+    QCOMPARE(FakePropertyWrites(), 1);
     errors.clear();
     // A successful SDK write is not a confirmed camera setting when readback
     // remains unchanged. This also protects destination persistence.
     FakeStorage(3, 1, 7);
     FakePropertyAccept(false);
     camera.setProperty(QStringLiteral("storageDestination"), QStringLiteral("Computer only"));
-    QTRY_COMPARE(FakePropertyWrites(), 3);
+    QTRY_COMPARE(FakePropertyWrites(), 2);
     QTRY_VERIFY_WITH_TIMEOUT(!errors.isEmpty(), 5000);
     QVERIFY(errors.last().at(0).toString().contains(QStringLiteral("did not confirm")));
     QCOMPARE(findProperty(settings, QStringLiteral("storageDestination")).value, QStringLiteral("Computer + Camera"));
@@ -106,9 +109,36 @@ void SonyPropertiesTest::storageChoicesAndReadback()
     QTRY_VERIFY(settings.size() > previousUpdates);
     QCOMPARE(findProperty(settings, QStringLiteral("storageDestination")).value, QStringLiteral("Computer + Camera"));
     // Reconnection reads the camera setting and does not silently override it.
-    QCOMPARE(FakePropertyWrites(), 3);
+    QCOMPARE(FakePropertyWrites(), 2);
     camera.disconnectCamera(); QTRY_COMPARE(FakeDisconnectCount(), 2); FakeDisconnected();
     QTRY_VERIFY(state.size() >= 4);
+}
+
+void SonyPropertiesTest::nativeCameraOnlyDestinationCaptureExactlyOnce()
+{
+    for (bool delayed : {false, true}) {
+        FakeReset(); FakePropertyReset(); FakeStorage(2, 1, 7); FakePropertyFileType(1);
+        SonyCamera camera;
+        QSignalSpy found(&camera, &CameraBackend::camerasDiscovered);
+        QSignalSpy settings(&camera, &CameraBackend::propertiesChanged);
+        camera.discover(); QTRY_COMPARE(found.size(), 1);
+        camera.connectCamera(qvariant_cast<QList<CameraInfo>>(found.first().at(0)).first().id);
+        QTRY_VERIFY(FakeCalls() & 4); FakeConnected(); QTRY_VERIFY(!settings.isEmpty());
+        if (delayed) FakePropertyAccept(false);
+        camera.captureToDirectory({});
+        QTRY_COMPARE(FakePropertyWrites(), 1);
+        if (delayed) {
+            QTest::qWait(150);
+            QCOMPARE(FakeMediaDown(), 0);
+            FakeStorage(3, 1, 7); // Simulate later camera readback.
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(FakeMediaDown(), 1, 2500);
+        QTest::qWait(600);
+        QCOMPARE(FakeMediaDown(), 1);
+        camera.cancelCapture();
+        QTRY_VERIFY(FakeCalls() & 8);
+        FakeDisconnected();
+    }
 }
 
 void SonyPropertiesTest::liveQualityCapabilities()
