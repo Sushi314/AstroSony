@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added camera-reported save-destination selection, frame-type suffixes for computer transfers, sidebar wheel protection, autofocus half-press handling and dynamic live-view quality reporting. Removed native camera focus magnification after the user's reported readback failures. Camera-only capture is blocked pending reliable card-file confirmation; dual-destination capture preserves the computer copy and stops a sequence because the card result is unconfirmed. Windows Debug and Release builds passed 13/13 tests each; simulator-only Debug passed 9/9. The deployed Release app started and closed with only Windows system directories on PATH. Revised AF, storage and live-view quality behavior require physical verification.
+
 - Returned the inspection workspace to a focused camera-control scope: removed full sensor RAW viewing, FITS export, display stretching and numerical focusing controls. Original ARW transfer, embedded previews and session capture history remain. The viewer uses automatic fit, an image scale selector and a centered crosshair; its histogram represents displayed image data. Native camera focus zoom remains separate from optional software live-view focus peaking. Debug and Release each passed 12/12 suites, and the simulator-only Debug build passed 8/8. The revised interface requires its own physical verification.
 
 ## Earlier milestones

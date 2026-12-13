@@ -2,6 +2,7 @@
 
 #include "sonymedia.h"
 #include "bulbexposuretimer.h"
+#include "capturefilename.h"
 #include <QImage>
 #include <QDate>
 #include <QElapsedTimer>
@@ -30,7 +31,10 @@ public:
     // settings; empty means completion cannot be inferred from a callback.
     void capture(SCRSDK::CrDeviceHandle handle, const QString &directory,
                  const QStringList &expectedExtensions = {}, qint64 exposureDurationMs = 0,
-                 bool bulb = false);
+                 bool bulb = false, bool cameraOnly = false, bool cardRequired = false,
+                 CaptureFrameType frameType = CaptureFrameType::Light);
+    void cameraCaptureCompleted();
+    void cameraStorageError();
     void cancelCapture();
     void transferCompleted(const QString &filename, CrInt32u type);
     void stopForDisconnect();
@@ -59,10 +63,17 @@ private:
     void handleReleaseFailure();
     void finishBulb(bool cancelled);
     void reportStagedFiles();
+    bool beginAutofocus(SCRSDK::CrDeviceHandle handle, const QString &directory,
+                        const QStringList &extensions, qint64 duration, bool bulb,
+                        bool cameraOnly, bool cardRequired, CaptureFrameType frameType);
+    void pollAutofocus();
+    bool releaseAutofocus();
 
     QTimer liveTimer_;
     QTimer shutterTimer_;
     QTimer captureTimer_;
+    QTimer autofocusTimer_;
+    QElapsedTimer autofocusClock_;
     BulbExposureTimer bulbTimer_;
     QElapsedTimer bulbExposureClock_;
     SCRSDK::CrDeviceHandle handle_ = 0;
@@ -82,6 +93,21 @@ private:
     bool resumeLiveAfterBulb_ = false;
     bool captureUncertain_ = false;
     bool bulbCapture_ = false;
+    bool cameraOnly_ = false;
+    bool cardRequired_ = false;
+    bool cardCaptured_ = false;
+    CaptureFrameType pendingFrameType_ = CaptureFrameType::Light;
+    SCRSDK::CrDeviceHandle autofocusHandle_ = 0;
+    SCRSDK::CrDataType autofocusPropertyType_ = SCRSDK::CrDataType_UInt16;
+    bool autofocusBypass_ = false;
+    bool autofocusReleasePriority_ = false;
+    QString autofocusDirectory_;
+    QStringList autofocusExtensions_;
+    qint64 autofocusDuration_ = 0;
+    bool autofocusBulb_ = false;
+    bool autofocusCameraOnly_ = false;
+    bool autofocusCardRequired_ = false;
+    CaptureFrameType autofocusFrameType_ = CaptureFrameType::Light;
 };
 
 } // namespace AstroSony

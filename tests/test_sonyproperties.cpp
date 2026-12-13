@@ -16,14 +16,17 @@ extern "C" __declspec(dllimport) void FakePropertyFileType(unsigned int);
 extern "C" __declspec(dllimport) void FakePropertyBulbTimer(int);
 extern "C" __declspec(dllimport) void FakePropertyBulbPrerequisites(int, int, int, int);
 extern "C" __declspec(dllimport) void FakePropertyBulbModes(int, int);
-extern "C" __declspec(dllimport) void FakePropertyMagnification(int);
-extern "C" __declspec(dllimport) unsigned long long FakePropertyMagnificationRequest();
 extern "C" __declspec(dllimport) void FakeA7IVModel(bool);
 extern "C" __declspec(dllimport) int FakeMediaDown();
 extern "C" __declspec(dllimport) int FakeMediaUp();
 extern "C" __declspec(dllimport) int FakeCalls();
+extern "C" __declspec(dllimport) int FakeConnectCount();
+extern "C" __declspec(dllimport) int FakeDisconnectCount();
 extern "C" __declspec(dllimport) void FakeConnected();
 extern "C" __declspec(dllimport) void FakeDisconnected();
+extern "C" __declspec(dllimport) void FakeStorage(int, int, int);
+extern "C" __declspec(dllimport) void FakeLiveQuality(int, int, int);
+extern "C" __declspec(dllimport) void FakeCard(int, int, int);
 
 using namespace AstroSony;
 
@@ -33,7 +36,9 @@ private slots:
     void confirmedAndUnconfirmedWrites();
     void bulbTimerGateAndLiveView();
     void a7ivWithoutInternalTimer();
-    void cameraFocusMagnification();
+    void storageChoicesAndReadback();
+    void liveQualityCapabilities();
+    void selectedCardProblems();
 };
 
 static CameraProperty findProperty(const QSignalSpy &spy, const QString &id)
@@ -45,63 +50,130 @@ static CameraProperty findProperty(const QSignalSpy &spy, const QString &id)
     return {};
 }
 
-void SonyPropertiesTest::cameraFocusMagnification()
+void SonyPropertiesTest::storageChoicesAndReadback()
 {
-    FakeReset();
-    FakePropertyReset();
+    FakeReset(); FakePropertyReset();
+    FakeStorage(1, 1, 7); // All three SDK destinations writable.
     SonyCamera camera;
-    QSignalSpy discovered(&camera, &CameraBackend::camerasDiscovered);
+    QSignalSpy found(&camera, &CameraBackend::camerasDiscovered);
     QSignalSpy settings(&camera, &CameraBackend::propertiesChanged);
     QSignalSpy errors(&camera, &CameraBackend::errorOccurred);
-    camera.discover();
-    QTRY_COMPARE(discovered.size(), 1);
-    const auto cameras = qvariant_cast<QList<CameraInfo>>(discovered.first().at(0));
-    camera.connectCamera(cameras.first().id);
-    QTRY_VERIFY(FakeCalls() & 4);
-    FakeConnected();
-    QTRY_VERIFY(!settings.isEmpty());
-    QVERIFY(findProperty(settings, QStringLiteral("focusMagnification")).id.isEmpty());
-
-    FakePropertyMagnification(0);
-    int updates = settings.size();
-    camera.setProperty(QStringLiteral("iso"), QStringLiteral("800"));
-    QTRY_VERIFY(settings.size() > updates);
-    auto property = findProperty(settings, QStringLiteral("focusMagnification"));
-    QCOMPARE(property.value, QStringLiteral("Off"));
-    QVERIFY(!property.writable);
-    camera.setProperty(QStringLiteral("focusMagnification"), QStringLiteral("4.0×"));
-    QTRY_VERIFY(!errors.isEmpty());
-    QCOMPARE(FakePropertyWrites(), 0);
-    errors.clear();
-
-    FakePropertyMagnification(1);
-    updates = settings.size();
-    camera.setProperty(QStringLiteral("iso"), QStringLiteral("800"));
-    QTRY_VERIFY(settings.size() > updates);
-    property = findProperty(settings, QStringLiteral("focusMagnification"));
-    QVERIFY(property.writable);
-    QVERIFY(property.choices.contains(QStringLiteral("4.0×")));
-    camera.setProperty(QStringLiteral("focusMagnification"), QStringLiteral("8.0×"));
-    QTRY_VERIFY(!errors.isEmpty());
-    QCOMPARE(FakePropertyWrites(), 0);
-    errors.clear();
-
-    camera.setProperty(QStringLiteral("focusMagnification"), QStringLiteral("4.0×"));
+    QSignalSpy state(&camera, &CameraBackend::connectionChanged);
+    camera.discover(); QTRY_COMPARE(found.size(), 1);
+    const QString cameraId = qvariant_cast<QList<CameraInfo>>(found.first().at(0)).first().id;
+    camera.connectCamera(cameraId);
+    QTRY_VERIFY(FakeCalls() & 4); FakeConnected(); QTRY_VERIFY(!settings.isEmpty());
+    auto destination = findProperty(settings, QStringLiteral("storageDestination"));
+    QCOMPARE(destination.value, QStringLiteral("Computer only"));
+    QCOMPARE(destination.choices, (QStringList{QStringLiteral("Computer only"), QStringLiteral("Camera only"), QStringLiteral("Computer + Camera")}));
+    QVERIFY(destination.writable);
+    camera.setProperty(QStringLiteral("storageDestination"), QStringLiteral("Camera only"));
     QTRY_COMPARE(FakePropertyWrites(), 1);
-    QTRY_COMPARE(findProperty(settings, QStringLiteral("focusMagnification")).value, QStringLiteral("4.0×"));
-    QCOMPARE(FakePropertyMagnificationRequest(), 0x00000028ffffffffULL);
-    QVERIFY(errors.isEmpty()); // Position differs on readback; ratio still confirms.
-
-    FakePropertyAccept(false);
-    camera.setProperty(QStringLiteral("focusMagnification"), QStringLiteral("Off"));
+    QTRY_COMPARE(findProperty(settings, QStringLiteral("storageDestination")).value, QStringLiteral("Camera only"));
+    camera.setProperty(QStringLiteral("storageDestination"), QStringLiteral("Computer + Camera"));
     QTRY_COMPARE(FakePropertyWrites(), 2);
+    QTRY_COMPARE(findProperty(settings, QStringLiteral("storageDestination")).value, QStringLiteral("Computer + Camera"));
+    camera.setProperty(QStringLiteral("storageDestination"), QStringLiteral("Unsupported"));
+    QTRY_VERIFY(!errors.isEmpty());
+    QCOMPARE(FakePropertyWrites(), 2);
+    errors.clear();
+    FakeStorage(3, 1, 5); // Camera no longer advertises Camera only.
+    camera.setProperty(QStringLiteral("storageDestination"), QStringLiteral("Camera only"));
+    QTRY_VERIFY(!errors.isEmpty());
+    QCOMPARE(FakePropertyWrites(), 2);
+    errors.clear();
+    FakeStorage(3, 0, 7); // Camera reports a read-only destination.
+    camera.setProperty(QStringLiteral("storageDestination"), QStringLiteral("Computer only"));
+    QTRY_VERIFY(!errors.isEmpty());
+    QCOMPARE(FakePropertyWrites(), 2);
+    errors.clear();
+    // A successful SDK write is not a confirmed camera setting when readback
+    // remains unchanged. This also protects destination persistence.
+    FakeStorage(3, 1, 7);
+    FakePropertyAccept(false);
+    camera.setProperty(QStringLiteral("storageDestination"), QStringLiteral("Computer only"));
+    QTRY_COMPARE(FakePropertyWrites(), 3);
     QTRY_VERIFY_WITH_TIMEOUT(!errors.isEmpty(), 5000);
-    QCOMPARE(findProperty(settings, QStringLiteral("focusMagnification")).value, QStringLiteral("4.0×"));
     QVERIFY(errors.last().at(0).toString().contains(QStringLiteral("did not confirm")));
+    QCOMPARE(findProperty(settings, QStringLiteral("storageDestination")).value, QStringLiteral("Computer + Camera"));
+    camera.disconnectCamera(); QTRY_VERIFY(FakeCalls() & 8); FakeDisconnected();
+    QTRY_VERIFY(state.size() >= 2);
+    const int previousUpdates = settings.size();
+    camera.connectCamera(cameraId);
+    QTRY_COMPARE(FakeConnectCount(), 2);
+    FakeConnected();
+    QTRY_VERIFY(settings.size() > previousUpdates);
+    QCOMPARE(findProperty(settings, QStringLiteral("storageDestination")).value, QStringLiteral("Computer + Camera"));
+    // Reconnection reads the camera setting and does not silently override it.
+    QCOMPARE(FakePropertyWrites(), 3);
+    camera.disconnectCamera(); QTRY_COMPARE(FakeDisconnectCount(), 2); FakeDisconnected();
+    QTRY_VERIFY(state.size() >= 4);
+}
 
-    camera.disconnectCamera();
-    QTRY_VERIFY(FakeCalls() & 8);
-    FakeDisconnected();
+void SonyPropertiesTest::liveQualityCapabilities()
+{
+    FakeReset(); FakePropertyReset();
+    SonyCamera camera;
+    QSignalSpy found(&camera, &CameraBackend::camerasDiscovered);
+    QSignalSpy settings(&camera, &CameraBackend::propertiesChanged);
+    camera.discover(); QTRY_COMPARE(found.size(), 1);
+    camera.connectCamera(qvariant_cast<QList<CameraInfo>>(found.first().at(0)).first().id);
+    QTRY_VERIFY(FakeCalls() & 4); FakeConnected(); QTRY_VERIFY(!settings.isEmpty());
+    QVERIFY(findProperty(settings, QStringLiteral("liveViewQuality")).id.isEmpty());
+    const auto refresh = [&] {
+        const int count = settings.size();
+        camera.setProperty(QStringLiteral("iso"), QStringLiteral("800"));
+        QTRY_VERIFY(settings.size() > count);
+    };
+    FakeLiveQuality(0, 0, 3); refresh();
+    QVERIFY(findProperty(settings, QStringLiteral("liveViewQuality")).id.isEmpty());
+    FakeLiveQuality(0, 1, 1); refresh();
+    QVERIFY(findProperty(settings, QStringLiteral("liveViewQuality")).id.isEmpty());
+    FakeLiveQuality(0, 1, 3); refresh();
+    const auto quality = findProperty(settings, QStringLiteral("liveViewQuality"));
+    QVERIFY(quality.writable);
+    QCOMPARE(quality.value, QStringLiteral("Low"));
+    QCOMPARE(quality.choices, (QStringList{QStringLiteral("Low"), QStringLiteral("High")}));
+    const int initialWrites = FakePropertyWrites();
+    camera.startLiveView();
+    QTRY_COMPARE(FakePropertyWrites(), initialWrites + 1);
+    QTRY_COMPARE(findProperty(settings, QStringLiteral("liveViewQuality")).value, QStringLiteral("High"));
+    camera.stopLiveView();
+    camera.setProperty(QStringLiteral("liveViewQuality"), QStringLiteral("Low"));
+    QTRY_COMPARE(FakePropertyWrites(), initialWrites + 2);
+    QTRY_COMPARE(findProperty(settings, QStringLiteral("liveViewQuality")).value, QStringLiteral("Low"));
+    camera.startLiveView();
+    QTest::qWait(100);
+    QCOMPARE(FakePropertyWrites(), initialWrites + 2); // Respect explicit user choice.
+    camera.stopLiveView();
+    camera.disconnectCamera(); QTRY_VERIFY(FakeCalls() & 8); FakeDisconnected();
+}
+
+void SonyPropertiesTest::selectedCardProblems()
+{
+    FakeReset(); FakePropertyReset(); FakeStorage(2, 1, 7);
+    FakeCard(1, 1, 0); // Slot 1, no card.
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    SonyCamera camera;
+    QSignalSpy found(&camera, &CameraBackend::camerasDiscovered);
+    QSignalSpy settings(&camera, &CameraBackend::propertiesChanged);
+    QSignalSpy errors(&camera, &CameraBackend::errorOccurred);
+    camera.discover(); QTRY_COMPARE(found.size(), 1);
+    camera.connectCamera(qvariant_cast<QList<CameraInfo>>(found.first().at(0)).first().id);
+    QTRY_VERIFY(FakeCalls() & 4); FakeConnected(); QTRY_VERIFY(!settings.isEmpty());
+    camera.captureToDirectory(directory.path());
+    QTRY_VERIFY(!errors.isEmpty());
+    QVERIFY(errors.last().at(0).toString().contains(QStringLiteral("slot 1")));
+    QCOMPARE(FakeMediaDown(), 0);
+    errors.clear();
+    FakeCard(2, 0, 0); // Slot 2, readable card but full.
+    camera.captureToDirectory(directory.path());
+    QTRY_VERIFY(!errors.isEmpty());
+    QVERIFY(errors.last().at(0).toString().contains(QStringLiteral("slot 2")));
+    QVERIFY(errors.last().at(0).toString().contains(QStringLiteral("remaining shots")));
+    QCOMPARE(FakeMediaDown(), 0);
+    camera.disconnectCamera(); QTRY_VERIFY(FakeCalls() & 8); FakeDisconnected();
 }
 
 void SonyPropertiesTest::confirmedAndUnconfirmedWrites()

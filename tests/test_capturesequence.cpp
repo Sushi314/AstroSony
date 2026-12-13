@@ -9,6 +9,7 @@ private slots:
     void waitsForTransferAndDelay();
     void failureAndStopNeverRetry();
     void interruptionNeverResumes();
+    void thousandConfirmedFrames();
 };
 
 void CaptureSequenceTest::waitsForTransferAndDelay()
@@ -58,6 +59,22 @@ void CaptureSequenceTest::interruptionNeverResumes()
     sequence.interrupted();
     QTest::qWait(50);
     QCOMPARE(requests.size(), 1);
+    QVERIFY(!sequence.active());
+}
+
+void CaptureSequenceTest::thousandConfirmedFrames()
+{
+    CaptureSequence sequence;
+    int requests = 0;
+    QSignalSpy finished(&sequence, &CaptureSequence::finished);
+    connect(&sequence, &CaptureSequence::captureRequested, &sequence, [&] {
+        ++requests;
+        QMetaObject::invokeMethod(&sequence, [&] { sequence.captureResult(true); }, Qt::QueuedConnection);
+    });
+    QVERIFY(sequence.start(1000, 0, 1));
+    QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 10000);
+    QCOMPARE(requests, 1000);
+    QVERIFY(finished.first().first().toBool());
     QVERIFY(!sequence.active());
 }
 

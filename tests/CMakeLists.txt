@@ -11,6 +11,16 @@ if(WIN32)
 endif()
 add_test(NAME simulatedcamera COMMAND test_simulatedcamera)
 
+add_executable(test_capturefilename test_capturefilename.cpp ../src/core/capturefilename.h)
+target_include_directories(test_capturefilename PRIVATE ../src)
+target_link_libraries(test_capturefilename PRIVATE Qt6::Core Qt6::Test)
+if(WIN32)
+    set_target_properties(test_capturefilename PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/capturefilename")
+    astrosony_deploy_qt(test_capturefilename)
+endif()
+add_test(NAME capturefilename COMMAND test_capturefilename)
+
 add_executable(test_capturesequence test_capturesequence.cpp)
 target_link_libraries(test_capturesequence PRIVATE astrosony_core Qt6::Test)
 if(WIN32)

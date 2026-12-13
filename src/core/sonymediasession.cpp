@@ -5,6 +5,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QStandardPaths>
+#include <QScopeGuard>
 #include <QUuid>
 #include <filesystem>
 #include <limits>
@@ -27,6 +28,9 @@ SonyMediaSession::SonyMediaSession(QObject *parent, std::function<QDate()> dateP
     liveTimer_.setParent(this);
     shutterTimer_.setParent(this);
     captureTimer_.setParent(this);
+    autofocusTimer_.setParent(this);
+    autofocusTimer_.setInterval(150);
+    connect(&autofocusTimer_, &QTimer::timeout, this, &SonyMediaSession::pollAutofocus);
     bulbTimer_.setParent(this);
     liveTimer_.setInterval(100);
     connect(&liveTimer_, &QTimer::timeout, this, &SonyMediaSession::pollFrame);
@@ -92,10 +96,11 @@ void SonyMediaSession::pollFrame()
 }
 
 void SonyMediaSession::capture(SCRSDK::CrDeviceHandle handle, const QString &directory,
-                               const QStringList &expectedExtensions, qint64 exposureDurationMs, bool bulb)
+                               const QStringList &expectedExtensions, qint64 exposureDurationMs, bool bulb,
+                               bool cameraOnly, bool cardRequired, CaptureFrameType frameType)
 {
     if (bulb) emit diagnosticMessage(tr("BULB requested duration: %1 ms.").arg(exposureDurationMs));
-    if (pressedHandle_ || capturePending_) {
+    if (pressedHandle_ || capturePending_ || (autofocusHandle_ && !autofocusBypass_)) {
         const QString message = tr("A capture is already in progress; the new request was rejected.");
         emit errorOccurred(message);
         emit captureRejected(message);
@@ -112,11 +117,23 @@ void SonyMediaSession::capture(SCRSDK::CrDeviceHandle handle, const QString &dir
         emit captureOutcome(false);
         return;
     }
-    if (directory.isEmpty() || !base.exists() || !base.isDir() || !base.isWritable()) {
+    if (!cameraOnly && (directory.isEmpty() || !base.exists() || !base.isDir() || !base.isWritable())) {
         emit errorOccurred(tr("The save directory does not exist or is not writable."));
         emit captureOutcome(false);
         return;
     }
+    if (!autofocusBypass_ && beginAutofocus(handle, directory, expectedExtensions,
+                                            exposureDurationMs, bulb, cameraOnly, cardRequired, frameType)) return;
+    autofocusBypass_ = false;
+    pendingFrameType_ = frameType;
+    const auto autofocusCleanup = qScopeGuard([this] {
+        if (autofocusHandle_ && !capturePending_ && !releaseAutofocus()) {
+            captureUncertain_ = true;
+            emit captureNeedsReset();
+        }
+    });
+    QString captureDirectory;
+    if (!cameraOnly) {
     const QString stagingRoot = QDir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation))
                                     .filePath(QStringLiteral("capture-staging"));
     if (!QDir().mkpath(stagingRoot)) {
@@ -124,7 +141,7 @@ void SonyMediaSession::capture(SCRSDK::CrDeviceHandle handle, const QString &dir
         emit captureOutcome(false);
         return;
     }
-    const QString captureDirectory = QDir(stagingRoot).filePath(
+    captureDirectory = QDir(stagingRoot).filePath(
         QStringLiteral("AstroSony-") + QUuid::createUuid().toString(QUuid::Id128));
     std::error_code filesystemError;
 #ifdef _WIN32
@@ -142,6 +159,7 @@ void SonyMediaSession::capture(SCRSDK::CrDeviceHandle handle, const QString &dir
     const auto save = SonyMedia::setSaveDirectory(handle, captureDirectory);
     if (!save.ok()) { reportError(save); emit captureOutcome(false); return; }
     transferDirectories_.append(captureDirectory);
+    }
     const QDate exposureDate = dateProvider_();
     if (!exposureDate.isValid()) {
         emit errorOccurred(tr("Could not determine the local capture date."));
@@ -161,6 +179,8 @@ void SonyMediaSession::capture(SCRSDK::CrDeviceHandle handle, const QString &dir
     }
     const auto press = SonyMedia::pressShutter(handle);
     const qint64 downLatencyMs = exposureClock.elapsed();
+    if (!bulb) emit diagnosticMessage(tr("Sony shutter Down returned 0x%1 after %2 ms; capture completion remains pending.")
+                                      .arg(static_cast<quint32>(press.sdkError), 8, 16, QLatin1Char('0')).arg(downLatencyMs));
     if (bulb) {
         emit diagnosticMessage(tr("BULB shutter Down returned 0x%1 after %2 ms.")
                                .arg(static_cast<quint32>(press.sdkError), 8, 16, QLatin1Char('0'))
@@ -187,6 +207,9 @@ void SonyMediaSession::capture(SCRSDK::CrDeviceHandle handle, const QString &dir
     }
     pendingDirectory_ = captureDirectory;
     pendingDestination_ = base.absoluteFilePath();
+    cameraOnly_ = cameraOnly;
+    cardRequired_ = cardRequired;
+    cardCaptured_ = false;
     pendingDate_ = exposureDate;
     receivedFiles_.clear();
     expectedExtensions_.clear();
@@ -205,7 +228,8 @@ void SonyMediaSession::capture(SCRSDK::CrDeviceHandle handle, const QString &dir
     const auto timeoutMs = qBound(qint64(0), exposureDurationMs, maxExposureMs) * multiplier
                            + transferAllowanceMs;
     captureTimer_.start(static_cast<int>(timeoutMs));
-    emit captureStateChanged(true, bulb ? tr("BULB exposure in progress.") : tr("Waiting for capture transfer."));
+    emit captureStateChanged(true, bulb ? tr("BULB exposure in progress.") :
+                             cameraOnly ? tr("Waiting for the camera capture event; card storage remains unconfirmed.") : tr("Waiting for capture transfer."));
     pressedHandle_ = handle;
     if (bulb) {
         const qint64 offsetMs = exposureClock.elapsed();
@@ -224,6 +248,156 @@ void SonyMediaSession::capture(SCRSDK::CrDeviceHandle handle, const QString &dir
     } else {
         shutterTimer_.start(35);
     }
+}
+
+bool SonyMediaSession::beginAutofocus(SCRSDK::CrDeviceHandle handle, const QString &directory,
+                                      const QStringList &extensions, qint64 duration, bool bulb,
+                                      bool cameraOnly, bool cardRequired, CaptureFrameType frameType)
+{
+    SCRSDK::CrDeviceProperty *properties = nullptr;
+    CrInt32 count = 0;
+    const auto result = SCRSDK::GetDeviceProperties(handle, &properties, &count);
+    if (result != SCRSDK::CrError_None || !properties || count <= 0) {
+        if (properties) SCRSDK::ReleaseDeviceProperties(handle, properties);
+        emit errorOccurred(tr("Camera focus settings could not be read. Reconnect the camera and retry capture."));
+        emit captureOutcome(false);
+        return true;
+    }
+    CrInt64u focus = 0, afWithShutter = 0, priorityS = 0, priorityC = 0;
+    bool focusPresent = false, focusReadable = false;
+    SCRSDK::CrDeviceProperty *s1 = nullptr;
+    if (result == SCRSDK::CrError_None && properties) {
+        for (CrInt32 i = 0; i < count; ++i) {
+            auto &p = properties[i];
+            if (p.GetCode() == SCRSDK::CrDeviceProperty_S1 && p.IsSetEnableCurrentValue()) s1 = &p;
+            if (p.GetCode() == SCRSDK::CrDeviceProperty_FocusMode) {
+                focusPresent = true;
+                focusReadable = p.IsGetEnableCurrentValue();
+            }
+            if (!p.IsGetEnableCurrentValue()) continue;
+            if (p.GetCode() == SCRSDK::CrDeviceProperty_FocusMode) focus = p.GetCurrentValue();
+            else if (p.GetCode() == SCRSDK::CrDeviceProperty_AFWithShutter) afWithShutter = p.GetCurrentValue();
+            else if (p.GetCode() == SCRSDK::CrDeviceProperty_PrioritySetInAF_S) priorityS = p.GetCurrentValue();
+            else if (p.GetCode() == SCRSDK::CrDeviceProperty_PrioritySetInAF_C) priorityC = p.GetCurrentValue();
+        }
+    }
+    if (focusPresent && !focusReadable) {
+        SCRSDK::ReleaseDeviceProperties(handle, properties);
+        emit errorOccurred(tr("The camera's focus mode is temporarily unavailable. Check the lens and camera settings, then retry."));
+        emit captureOutcome(false);
+        return true;
+    }
+    if (!focusPresent) emit diagnosticMessage(tr("The camera did not report a focus-mode property; using the standard shutter command. Confirm focus on the camera or lens."));
+    const bool af = focus == SCRSDK::CrFocus_AF_S || focus == SCRSDK::CrFocus_AF_C ||
+                    focus == SCRSDK::CrFocus_AF_A || focus == SCRSDK::CrFocus_AF_D ||
+                    focus == SCRSDK::CrFocus_DMF;
+    if (focusPresent && !af && focus != SCRSDK::CrFocus_MF && focus != SCRSDK::CrFocus_PF) {
+        SCRSDK::ReleaseDeviceProperties(handle, properties);
+        emit errorOccurred(tr("The camera reported an unrecognized focus mode. Check the camera and lens settings, then retry."));
+        emit captureOutcome(false);
+        return true;
+    }
+    if (!af || afWithShutter == SCRSDK::CrAFWithShutter_Off) {
+        if (properties) SCRSDK::ReleaseDeviceProperties(handle, properties);
+        return false;
+    }
+    // A missing property is not a reliable indication of the physical AF
+    // switch or the AF-with-shutter configuration. Do not silently change it.
+    if (!s1 || afWithShutter != SCRSDK::CrAFWithShutter_On) {
+        if (properties) SCRSDK::ReleaseDeviceProperties(handle, properties);
+        emit errorOccurred(tr("Autofocus capture is unavailable: the camera did not report a writable half-press or AF w/ Shutter state. Check those camera settings."));
+        emit captureOutcome(false);
+        return true;
+    }
+    autofocusPropertyType_ = s1->GetValueType();
+    s1->SetCurrentValue(SCRSDK::CrLockIndicator_Locked);
+    const auto set = SCRSDK::SetDeviceProperty(handle, s1);
+    SCRSDK::ReleaseDeviceProperties(handle, properties);
+    emit diagnosticMessage(tr("Sony autofocus half-press returned 0x%1 (focus mode %2, AF w/ Shutter %3).")
+                           .arg(static_cast<quint32>(set), 8, 16, QLatin1Char('0')).arg(focus).arg(afWithShutter));
+    autofocusHandle_ = handle;
+    if (set != SCRSDK::CrError_None) {
+        const bool released = releaseAutofocus();
+        emit errorOccurred(tr("Could not initiate autofocus. Check the lens and camera AF settings."));
+        emit captureOutcome(false);
+        if (!released) { captureUncertain_ = true; emit captureNeedsReset(); }
+        return true;
+    }
+    autofocusReleasePriority_ = (focus == SCRSDK::CrFocus_AF_C ? priorityC : priorityS) == SCRSDK::CrPrioritySetInAF_Release;
+    autofocusDirectory_ = directory;
+    autofocusExtensions_ = extensions;
+    autofocusDuration_ = duration;
+    autofocusBulb_ = bulb;
+    autofocusCameraOnly_ = cameraOnly;
+    autofocusCardRequired_ = cardRequired;
+    autofocusFrameType_ = frameType;
+    autofocusClock_.start();
+    emit captureStateChanged(true, tr("Waiting for autofocus."));
+    autofocusTimer_.start();
+    return true;
+}
+
+void SonyMediaSession::pollAutofocus()
+{
+    if (!autofocusHandle_) { autofocusTimer_.stop(); return; }
+    SCRSDK::CrDeviceProperty *properties = nullptr;
+    CrInt32 count = 0;
+    CrInt64u indication = 0;
+    const auto result = SCRSDK::GetDeviceProperties(autofocusHandle_, &properties, &count);
+    if (result == SCRSDK::CrError_None && properties) {
+        for (CrInt32 i = 0; i < count; ++i)
+            if (properties[i].GetCode() == SCRSDK::CrDeviceProperty_FocusIndication && properties[i].IsGetEnableCurrentValue())
+                indication = properties[i].GetCurrentValue();
+    }
+    if (properties) SCRSDK::ReleaseDeviceProperties(autofocusHandle_, properties);
+    const bool focused = indication == SCRSDK::CrFocusIndicator_Focused_AF_S ||
+                         indication == SCRSDK::CrFocusIndicator_Focused_AF_C;
+    if (focused || (autofocusReleasePriority_ && autofocusClock_.elapsed() >= 350)) {
+        autofocusTimer_.stop();
+        emit diagnosticMessage(tr("Autofocus indication 0x%1 after %2 ms; sending shutter release (camera priority retained).")
+                               .arg(indication, 0, 16).arg(autofocusClock_.elapsed()));
+        autofocusBypass_ = true;
+        capture(autofocusHandle_, autofocusDirectory_, autofocusExtensions_, autofocusDuration_,
+                autofocusBulb_, autofocusCameraOnly_, autofocusCardRequired_, autofocusFrameType_);
+    } else if (autofocusClock_.elapsed() >= 5000) {
+        const bool released = releaseAutofocus();
+        emit errorOccurred(tr("Autofocus did not confirm focus. Aim at a higher-contrast subject, check the lens AF switch and AF w/ Shutter, or use manual focus."));
+        emit captureOutcome(false);
+        emit captureStateChanged(false, tr("Autofocus did not confirm focus; no shutter command was sent."));
+        if (!released) { captureUncertain_ = true; emit captureNeedsReset(); }
+    }
+}
+
+bool SonyMediaSession::releaseAutofocus()
+{
+    autofocusTimer_.stop();
+    if (!autofocusHandle_) return true;
+    const auto handle = autofocusHandle_;
+    autofocusHandle_ = 0;
+    SCRSDK::CrDeviceProperty property;
+    property.SetCode(SCRSDK::CrDeviceProperty_S1);
+    property.SetValueType(autofocusPropertyType_);
+    property.SetCurrentValue(SCRSDK::CrLockIndicator_Unlocked);
+    const auto result = SCRSDK::SetDeviceProperty(handle, &property);
+    emit diagnosticMessage(tr("Sony autofocus half-press release returned 0x%1.")
+                           .arg(static_cast<quint32>(result), 8, 16, QLatin1Char('0')));
+    if (result != SCRSDK::CrError_None) emit errorOccurred(tr("Could not release the autofocus half-press; camera state is unknown."));
+    return result == SCRSDK::CrError_None;
+}
+
+void SonyMediaSession::cameraCaptureCompleted()
+{
+    if (!capturePending_ || !cardRequired_) return;
+    cardCaptured_ = true;
+    emit diagnosticMessage(tr("Sony reported a captured event. SDK documentation does not confirm persistent memory-card storage."));
+    finishIfTransfersComplete();
+}
+
+void SonyMediaSession::cameraStorageError()
+{
+    if (!capturePending_ && !autofocusHandle_) return;
+    emit errorOccurred(tr("The Sony SDK reports that computer storage is full. Free space in the capture destination, then retry."));
+    cancelCapture();
 }
 
 void SonyMediaSession::finishBulb(bool cancelled)
@@ -245,7 +419,8 @@ void SonyMediaSession::finishBulb(bool cancelled)
         }
         if (!stoppingForDisconnect_) emit captureNeedsReset();
     } else {
-        emit captureStateChanged(true, tr("BULB release requested; waiting for image transfer."));
+        emit captureStateChanged(true, cameraOnly_ ? tr("BULB release requested; waiting for the camera capture event.")
+                                                  : tr("BULB release requested; waiting for image transfer."));
         if (resumeLiveAfterBulb_ && handle_) liveTimer_.start();
         finishIfTransfersComplete();
     }
@@ -255,12 +430,14 @@ void SonyMediaSession::finishBulb(bool cancelled)
 bool SonyMediaSession::releasePressedShutter()
 {
     shutterTimer_.stop();
-    if (!pressedHandle_) return true;
+    if (!pressedHandle_) return releaseAutofocus();
     const auto handle = pressedHandle_;
     pressedHandle_ = 0;
     const qint64 elapsedBeforeRelease = bulbCapture_ && bulbExposureClock_.isValid()
                                             ? bulbExposureClock_.elapsed() : -1;
     const auto release = SonyMedia::releaseShutter(handle);
+    if (!bulbCapture_) emit diagnosticMessage(tr("Sony shutter Up returned 0x%1; awaiting capture completion.")
+                                              .arg(static_cast<quint32>(release.sdkError), 8, 16, QLatin1Char('0')));
     if (elapsedBeforeRelease >= 0) {
         emit diagnosticMessage(tr("BULB shutter Up returned 0x%1; command interval %2 ms, release returned at %3 ms. Camera-side shutter timing is unconfirmed.")
                                .arg(static_cast<quint32>(release.sdkError), 8, 16, QLatin1Char('0'))
@@ -268,9 +445,10 @@ bool SonyMediaSession::releasePressedShutter()
     }
     if (!release.ok()) {
         reportError(release);
+        releaseAutofocus();
         return false;
     }
-    return true;
+    return releaseAutofocus();
 }
 
 void SonyMediaSession::handleReleaseFailure()
@@ -287,6 +465,13 @@ void SonyMediaSession::handleReleaseFailure()
 
 void SonyMediaSession::cancelCapture()
 {
+    if (autofocusHandle_ && !pressedHandle_ && !capturePending_) {
+        const bool released = releaseAutofocus();
+        emit captureOutcome(false);
+        emit captureStateChanged(false, tr("Autofocus cancelled; no shutter command was sent."));
+        if (!released) { captureUncertain_ = true; emit captureNeedsReset(); }
+        return;
+    }
     if (bulbCapture_ && capturePending_ && !bulbTimer_.active())
         emit diagnosticMessage(tr("BULB capture cancellation requested while waiting for image transfer; result is unknown."));
     if (bulbTimer_.active()) {
@@ -355,17 +540,26 @@ void SonyMediaSession::transferCompleted(const QString &filename, CrInt32u type)
 
 void SonyMediaSession::finishIfTransfersComplete()
 {
-    if (!capturePending_ || pressedHandle_ || expectedExtensions_.isEmpty()
-        || !receivedExtensions_.contains(expectedExtensions_)) return;
+    if (!capturePending_ || pressedHandle_ || (cameraOnly_ && cardRequired_ && !cardCaptured_)
+        || (!cameraOnly_ && (expectedExtensions_.isEmpty()
+                             || !receivedExtensions_.contains(expectedExtensions_)))) return;
     captureTimer_.stop();
     capturePending_ = false;
-    const bool success = organizeCompletedFiles();
+    const bool hostSaved = cameraOnly_ || organizeCompletedFiles();
+    // Sony calls the event "saved to camera memory"; it does not document
+    // completion of an SD-card write. Never count an unverified card frame.
+    const bool success = hostSaved && !cardRequired_;
+    if (hostSaved && cardRequired_)
+        emit errorOccurred(cameraOnly_
+            ? tr("Camera reported a capture, but memory-card recording cannot be confirmed by the SDK. The sequence stopped; inspect the card before retrying.")
+            : tr("Computer copy saved, but memory-card recording cannot be confirmed by the SDK. The sequence stopped; inspect the card before retrying."));
     if (bulbCapture_) emit diagnosticMessage(success
         ? tr("BULB transfer complete; all expected files were verified and saved.")
         : tr("BULB transfer finalization failed; capture outcome is not successful."));
     emit captureOutcome(success);
-    emit captureStateChanged(false, success ? tr("Capture files saved.")
-                                            : tr("Capture transfer could not be finalized; staged files were retained."));
+    emit captureStateChanged(false, success ? tr("Capture files saved.") :
+                             (hostSaved && cardRequired_ ? tr("Camera card outcome is unconfirmed.")
+                              : tr("Capture transfer could not be finalized; staged files were retained.")));
 }
 
 void SonyMediaSession::stopForDisconnect()
@@ -373,7 +567,13 @@ void SonyMediaSession::stopForDisconnect()
     stoppingForDisconnect_ = true;
     stopLiveView();
     bulbTimer_.cancel();
+    const bool wasWaitingForAutofocus = autofocusHandle_ && !pressedHandle_ && !capturePending_;
     releasePressedShutter();
+    releaseAutofocus();
+    if (wasWaitingForAutofocus) {
+        emit captureOutcome(false);
+        emit captureStateChanged(false, tr("Autofocus interrupted; no shutter command was sent."));
+    }
     if (capturePending_) {
         captureTimer_.stop();
         capturePending_ = false;
@@ -401,27 +601,9 @@ bool SonyMediaSession::organizeCompletedFiles()
                            .arg(destination, pendingDirectory_));
         return false;
     }
-    // Reserve the same numeric suffix for every file belonging to this capture.
-    // QFile::copy refuses to replace existing files even if another process races us.
-    QStringList targets;
-    for (int index = 0; index < 100000; ++index) {
-        targets.clear();
-        bool exists = false;
-        for (const QString &source : receivedFiles_) {
-            const QFileInfo info(source);
-            const QString name = info.completeBaseName()
-                + (index ? QStringLiteral("_%1").arg(index) : QString())
-                + QLatin1Char('.') + info.suffix();
-            const QString target = QDir(destination).filePath(name);
-            if (QFileInfo::exists(target) || targets.contains(target, Qt::CaseInsensitive)) {
-                exists = true;
-                break;
-            }
-            targets.append(target);
-        }
-        if (!exists) break;
-        targets.clear();
-    }
+    // The shared index preserves RAW/JPEG pairing. QFile::copy still refuses
+    // to overwrite if another process creates a file after this check.
+    const QStringList targets = captureTargetPaths(receivedFiles_.values(), destination, pendingFrameType_);
     if (targets.size() != receivedFiles_.size()) {
         emit errorOccurred(tr("No available filename was found. Staged files remain at %1.").arg(pendingDirectory_));
         return false;

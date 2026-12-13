@@ -54,9 +54,12 @@ void SonyPropertyValuesTest::otherProperties()
     QCOMPARE(format(Kind::ImageQuality, 3), QStringLiteral("Fine"));
     QCOMPARE(format(Kind::Battery, 73), QStringLiteral("73%"));
     QCOMPARE(format(Kind::Battery, 0xffffU), QStringLiteral("Unavailable"));
-    QCOMPARE(format(Kind::FocusMagnification, 0x00000000ffffffffULL), QStringLiteral("Off"));
-    QCOMPARE(format(Kind::FocusMagnification, 0x0000002801230150ULL), QStringLiteral("4.0×"));
-    QCOMPARE(format(Kind::FocusMagnification, 0xffffffffffffffffULL), QStringLiteral("Unavailable"));
+    QCOMPARE(format(Kind::StorageDestination, 1), QStringLiteral("Computer only"));
+    QCOMPARE(format(Kind::StorageDestination, 2), QStringLiteral("Camera only"));
+    QCOMPARE(format(Kind::StorageDestination, 3), QStringLiteral("Computer + Camera"));
+    QCOMPARE(format(Kind::LiveViewQuality, 0), QStringLiteral("Low"));
+    QCOMPARE(format(Kind::LiveViewQuality, 1), QStringLiteral("High"));
+    QVERIFY(!findChoice(Kind::LiveViewQuality, {0}, QStringLiteral("High")).has_value());
 }
 
 void SonyPropertyValuesTest::decodesSupportedValues()
@@ -78,6 +81,9 @@ void SonyPropertyValuesTest::onlyMatchesUnambiguousChoices()
     QVERIFY(findChoice(Kind::Shutter, values, QStringLiteral("1/125")).has_value());
     QVERIFY(!findChoice(Kind::Shutter, values, QStringLiteral("1/4")).has_value());
     QVERIFY(!findChoice(Kind::Aperture, {0xfffeU, 0xffffU}, QStringLiteral("Unavailable")).has_value());
+    QCOMPARE(findChoice(Kind::StorageDestination, {1, 2, 3}, QStringLiteral("Camera only")).value_or(99), quint64(2));
+    QVERIFY(!findChoice(Kind::StorageDestination, {1, 3}, QStringLiteral("Camera only")));
+    QCOMPARE(findChoice(Kind::LiveViewQuality, {0, 1}, QStringLiteral("High")).value_or(99), quint64(1));
 }
 
 QTEST_APPLESS_MAIN(SonyPropertyValuesTest)

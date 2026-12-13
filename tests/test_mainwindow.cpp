@@ -3,10 +3,12 @@
 #include "app/style.h"
 
 #include <QApplication>
+#include <QAbstractItemView>
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QEvent>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPixmap>
 #include <QPointer>
 #include <QProgressBar>
@@ -16,6 +18,7 @@
 #include <QScrollBar>
 #include <QSpinBox>
 #include <QStandardPaths>
+#include <QWheelEvent>
 #include <QtTest>
 
 class MainWindowTest : public QObject {
@@ -24,7 +27,84 @@ private slots:
     void initTestCase();
     void simulatedCameraWorkflow();
     void responsiveSidebar();
+    void focusedControlsForwardWheel();
 };
+
+static void wheelOver(QWidget *target, int delta)
+{
+    const QPoint local = target->rect().center();
+    QWheelEvent event(QPointF(local), QPointF(target->mapToGlobal(local)), QPoint(), QPoint(0, delta),
+                      Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+    QCoreApplication::sendEvent(target, &event);
+}
+
+void MainWindowTest::focusedControlsForwardWheel()
+{
+    MainWindow window(nullptr, false);
+    window.resize(700, 400);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    window.activateWindow();
+    QTRY_VERIFY(window.isActiveWindow());
+    auto *connection = window.findChild<QPushButton *>(QStringLiteral("connectionButton"));
+    auto *backend = window.findChild<AstroSony::CameraBackend *>();
+    auto *scroll = window.findChild<QScrollArea *>(QStringLiteral("sidebarScroll"));
+    auto *duration = window.findChild<QSpinBox *>(QStringLiteral("durationSpinBox"));
+    QVERIFY(connection && backend && scroll && duration);
+    QTest::mouseClick(connection, Qt::LeftButton);
+    auto *iso = window.findChild<QComboBox *>(QStringLiteral("property_iso"));
+    QVERIFY(iso && iso->isEnabled() && duration->isEnabled());
+    QTRY_VERIFY(scroll->verticalScrollBar()->maximum() > 0);
+    QSignalSpy propertyChanges(backend, &AstroSony::CameraBackend::propertiesChanged);
+    QSignalSpy numericChanges(duration, &QSpinBox::valueChanged);
+    const auto testControl = [&](QWidget *focusWidget, QWidget *wheelTarget) {
+        scroll->ensureWidgetVisible(focusWidget);
+        focusWidget->setFocus();
+        QCoreApplication::processEvents();
+        auto *bar = scroll->verticalScrollBar();
+        const int before = bar->value();
+        const int delta = before < bar->maximum() ? -120 : 120;
+        wheelOver(wheelTarget, delta);
+        QCoreApplication::processEvents();
+        QVERIFY2(bar->value() != before, "Wheel over a setting must scroll the sidebar");
+    };
+    const QString beforeIso = iso->currentText();
+    testControl(iso, iso);
+    QCOMPARE(iso->currentText(), beforeIso);
+    QCOMPARE(propertyChanges.size(), 0);
+    const int beforeDuration = duration->value();
+    testControl(duration, duration);
+    auto *editor = duration->findChild<QLineEdit *>();
+    QVERIFY(editor);
+    testControl(duration, editor);
+    QCOMPARE(duration->value(), beforeDuration);
+    QCOMPARE(numericChanges.size(), 0);
+    QCOMPARE(propertyChanges.size(), 0);
+
+    // Blocking wheel input must not block deliberate keyboard changes.
+    scroll->ensureWidgetVisible(iso);
+    iso->setFocus();
+    QTest::keyClick(iso, Qt::Key_Down);
+    QCOMPARE(iso->currentText(), QStringLiteral("1600"));
+    QCOMPARE(propertyChanges.size(), 1);
+    duration->setFocus();
+    QTest::keyClick(duration, Qt::Key_Up);
+    QCOMPARE(duration->value(), beforeDuration + 1);
+    QCOMPARE(numericChanges.size(), 1);
+
+    // An intentionally opened list retains normal wheel scrolling.
+    for (int i = 0; i < 80; ++i) iso->addItem(QStringLiteral("test choice %1").arg(i));
+    iso->showPopup();
+    auto *view = iso->view();
+    QVERIFY(view);
+    QTRY_VERIFY(view->isVisible());
+    QTRY_VERIFY(view->verticalScrollBar()->maximum() > 0);
+    view->verticalScrollBar()->setValue(0);
+    wheelOver(view->viewport(), -120);
+    QTRY_VERIFY(view->verticalScrollBar()->value() > 0);
+    iso->hidePopup();
+    window.close();
+}
 
 void MainWindowTest::initTestCase()
 {

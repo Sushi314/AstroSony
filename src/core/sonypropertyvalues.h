@@ -11,7 +11,7 @@
 // conversion can be tested without a camera or the SDK runtime.
 namespace AstroSony::SonyPropertyValues {
 
-enum class Kind { Shutter, Iso, Aperture, Exposure, Focus, FileType, ImageQuality, Battery, FocusMagnification };
+enum class Kind { Shutter, Iso, Aperture, Exposure, Focus, FileType, ImageQuality, Battery, StorageDestination, LiveViewQuality };
 
 QString format(Kind kind, quint64 value);
 

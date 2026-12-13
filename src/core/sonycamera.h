@@ -1,6 +1,7 @@
 #pragma once
 
 #include "camerabackend.h"
+#include "capturefilename.h"
 #include <QImage>
 
 class QThread;
@@ -26,7 +27,7 @@ public:
     void startLiveView();
     void stopLiveView();
     void acknowledgeLiveViewFrame();
-    void captureToDirectory(const QString &directory, int bulbSeconds = 0);
+    void captureToDirectory(const QString &directory, int bulbSeconds = 0, CaptureFrameType frameType = CaptureFrameType::Light);
     // Begin asynchronous teardown before destroying this backend. Do not close
     // the application until shutdownFinished is emitted.
     void beginShutdown();

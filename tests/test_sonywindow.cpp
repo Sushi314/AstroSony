@@ -12,6 +12,7 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLineEdit>
 #include <QLabel>
 #include <QPushButton>
 #include <QPlainTextEdit>
@@ -24,6 +25,7 @@
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QToolButton>
+#include <QWheelEvent>
 #include <QtTest>
 
 extern "C" __declspec(dllimport) void FakeReset();
@@ -32,6 +34,8 @@ extern "C" __declspec(dllimport) void FakeDisconnectedCode(unsigned int);
 extern "C" __declspec(dllimport) void FakeSetCameraPresent(bool);
 extern "C" __declspec(dllimport) int FakeConnectCount();
 extern "C" __declspec(dllimport) void FakeMediaImage(const unsigned char *, int);
+extern "C" __declspec(dllimport) int FakePropertyWrites();
+extern "C" __declspec(dllimport) void FakePropertyReset();
 
 class SonyWindowTest : public QObject {
     Q_OBJECT
@@ -40,7 +44,62 @@ private slots:
     void confirmedValueOutsideChoices();
     void responsiveSidebar();
     void livePeakingOverlay();
+    void wheelDoesNotWriteCamera();
 };
+
+void SonyWindowTest::wheelDoesNotWriteCamera()
+{
+    QStandardPaths::setTestModeEnabled(true);
+    QApplication::setOrganizationName(QStringLiteral("AstroSonyTests"));
+    QApplication::setApplicationName(QStringLiteral("WheelSonyWindowTest"));
+    FakeReset();
+    FakePropertyReset();
+    MainWindow window;
+    window.resize(700, 400);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    window.activateWindow();
+    QTRY_VERIFY(window.isActiveWindow());
+    auto *cameras = window.findChild<QComboBox *>(QStringLiteral("cameraCombo"));
+    auto *connection = window.findChild<QPushButton *>(QStringLiteral("connectionButton"));
+    auto *scroll = window.findChild<QScrollArea *>(QStringLiteral("sidebarScroll"));
+    QVERIFY(cameras && connection && scroll);
+    QTRY_COMPARE(cameras->count(), 2);
+    cameras->setCurrentIndex(1);
+    QTRY_VERIFY(connection->isEnabled());
+    connection->click();
+    QTRY_COMPARE(FakeConnectCount(), 1);
+    FakeConnected();
+    QTRY_COMPARE(connection->text(), QStringLiteral("Disconnect"));
+    QComboBox *iso = nullptr;
+    QTRY_VERIFY((iso = window.findChild<QComboBox *>(QStringLiteral("property_iso"))) && iso->isEnabled());
+    QTRY_VERIFY(scroll->verticalScrollBar()->maximum() > 0);
+    scroll->ensureWidgetVisible(iso);
+    iso->setFocus();
+    QTRY_VERIFY(iso->hasFocus());
+    const QString original = iso->currentText();
+    const int writes = FakePropertyWrites();
+    auto *bar = scroll->verticalScrollBar();
+    const int before = bar->value();
+    const int delta = before < bar->maximum() ? -120 : 120;
+    const QPoint local = iso->rect().center();
+    QWheelEvent wheel(QPointF(local), QPointF(iso->mapToGlobal(local)), QPoint(), QPoint(0, delta),
+                      Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+    QCoreApplication::sendEvent(iso, &wheel);
+    QCoreApplication::processEvents();
+    QCOMPARE(iso->currentText(), original);
+    QCOMPARE(FakePropertyWrites(), writes);
+    QVERIFY2(bar->value() != before, "Wheel over a camera property must scroll the sidebar");
+
+    // A deliberate keyboard choice remains a camera property command.
+    scroll->ensureWidgetVisible(iso);
+    iso->setFocus();
+    QTest::keyClick(iso, Qt::Key_Down);
+    QTRY_COMPARE(FakePropertyWrites(), writes + 1);
+    window.close();
+    QTimer::singleShot(100, [] { FakeDisconnectedCode(0); });
+    QTRY_VERIFY(!window.isVisible());
+}
 
 static bool hasRedPeaking(const QImage &image)
 {
@@ -310,16 +369,14 @@ void SonyWindowTest::responsiveSidebar()
 
     const QList<AstroSony::CameraProperty> properties{
         {QStringLiteral("shutter"), QStringLiteral("Shutter"), QStringLiteral("1/125"), {QStringLiteral("1/125")}, true},
-        {QStringLiteral("iso"), QStringLiteral("ISO"), QStringLiteral("3200"), {QStringLiteral("3200")}, true},
-        {QStringLiteral("focusMagnification"), QStringLiteral("Camera focus zoom"), QStringLiteral("Off"),
-         {QStringLiteral("Off"), QStringLiteral("5.5x")}, true}};
+        {QStringLiteral("iso"), QStringLiteral("ISO"), QStringLiteral("3200"), {QStringLiteral("3200")}, true}};
     emit sony->propertiesChanged(properties);
     auto *cameraZoom = window.findChild<QComboBox *>(QStringLiteral("cameraFocusZoom"));
     auto *shutter = window.findChild<QComboBox *>(QStringLiteral("property_shutter"));
     auto *imageScale = window.findChild<QComboBox *>(QStringLiteral("imageScale"));
     auto *crosshair = window.findChild<QPushButton *>(QStringLiteral("crosshairButton"));
-    QVERIFY(cameraZoom && shutter && imageScale && crosshair);
-    QVERIFY(cameraZoom->parentWidget() != shutter->parentWidget());
+    QVERIFY(shutter && imageScale && crosshair);
+    QVERIFY(!cameraZoom);
     QVERIFY(!window.findChild<QComboBox *>(QStringLiteral("property_focusMagnification")));
 
     for (const QSize size : {QSize(1366, 768), QSize(1024, 600), QSize(900, 600), QSize(683, 384), QSize(640, 360)}) {

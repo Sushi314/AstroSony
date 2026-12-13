@@ -12,6 +12,9 @@
 #include <QCloseEvent>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QAbstractSlider>
+#include <QAbstractSpinBox>
+#include <QApplication>
 #include <QDateTime>
 #include <QDialog>
 #include <QDir>
@@ -38,6 +41,7 @@
 #include <QStatusBar>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <QWheelEvent>
 
 #include <algorithm>
 
@@ -154,7 +158,7 @@ MainWindow::MainWindow(QWidget *parent, bool enableSony)
       destinationButton_(new QPushButton(tr("Choose save folder"))),
       sequenceStopButton_(new QPushButton(tr("Stop"))), latestButton_(new QPushButton(tr("Latest image"))),
       duration_(new QSpinBox), bulbDuration_(new QSpinBox), frameCount_(new QSpinBox), interval_(new QSpinBox),
-      captureMode_(new CameraComboBox), frameType_(new CameraComboBox), sonyAcquisitionLayout_(new QFormLayout),
+      captureMode_(new CameraComboBox), frameType_(new CameraComboBox), storageDestination_(new CameraComboBox), sonyAcquisitionLayout_(new QFormLayout),
       simulatorExposure_(new QWidget), sonyControls_(new QWidget), status_(new ToolbarLabel(tr("Disconnected"), "muted")),
       backendLabel_(label(tr("SIMULATION"), "simulation")), description_(label(tr("Simulated camera controls"), "muted")),
       note_(label(tr("Synthetic preview only · No files saved"), "muted")),
@@ -166,8 +170,7 @@ MainWindow::MainWindow(QWidget *parent, bool enableSony)
       logView_(new QPlainTextEdit), progressTimer_(new QTimer(this)),
       sequence_(new CaptureSequence(this)), imagePreview_(new ImagePreview(this)),
       historyPreview_(new ImagePreview(this)), inspection_(new InspectionControls),
-      focusPeaking_(new FocusPeaking(this)), cameraFocusZoom_(new CameraComboBox),
-      cameraFocusZoomLabel_(label(tr("Camera zoom"), "muted")), peakingButton_(new QPushButton(tr("Focus peaking"))),
+      focusPeaking_(new FocusPeaking(this)), peakingButton_(new QPushButton(tr("Focus peaking"))),
       historyList_(new QListWidget)
 {
     setWindowTitle(tr("AstroSony"));
@@ -307,25 +310,26 @@ MainWindow::MainWindow(QWidget *parent, bool enableSony)
     sonyLayout->setContentsMargins(0, 4, 0, 0);
     sonyLayout->setSpacing(8);
     sonyLayout->addWidget(liveButton_);
-    auto *focusLayout = new QFormLayout;
-    focusLayout->setContentsMargins(0, 0, 0, 0);
-    focusLayout->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
-    focusLayout->addRow(cameraFocusZoomLabel_, cameraFocusZoom_);
-    cameraFocusZoomLabel_->hide();
-    cameraFocusZoom_->hide();
-    cameraFocusZoom_->setObjectName(QStringLiteral("cameraFocusZoom"));
-    connect(cameraFocusZoom_, &QComboBox::currentTextChanged, this, [this](const QString &value) {
-        if (!camera_ || !connected_ || !cameraFocusZoomSelectable_ || value == cameraFocusZoomConfirmed_) return;
-        const QSignalBlocker blocker(cameraFocusZoom_);
-        cameraFocusZoom_->setCurrentText(cameraFocusZoomConfirmed_);
-        camera_->setProperty(QStringLiteral("focusMagnification"), value);
-    });
-    sonyLayout->addLayout(focusLayout);
     peakingButton_->setObjectName(QStringLiteral("focusPeakingButton"));
     peakingButton_->setCheckable(true);
     peakingButton_->setEnabled(false);
     peakingButton_->setToolTip(tr("Highlight sharp edges in live view; software overlay only."));
     sonyLayout->addWidget(peakingButton_);
+    auto *storageLayout = new QFormLayout;
+    storageLayout->setContentsMargins(0, 0, 0, 0);
+    storageLayout->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
+    storageDestination_->setObjectName(QStringLiteral("storageDestination"));
+    storageDestination_->addItem(tr("Unavailable"));
+    storageDestination_->setEnabled(false);
+    storageLayout->addRow(tr("Save to"), storageDestination_);
+    sonyLayout->addLayout(storageLayout);
+    connect(storageDestination_, &QComboBox::currentTextChanged, this, [this](const QString &value) {
+        if (!camera_ || !connected_ || !destinationSelectable_ || value == confirmedDestination_ ||
+            sonyCapturePending_ || sequence_->active()) return;
+        const QSignalBlocker blocker(storageDestination_);
+        storageDestination_->setCurrentText(confirmedDestination_);
+        camera_->setProperty(QStringLiteral("storageDestination"), value);
+    });
     connect(peakingButton_, &QPushButton::toggled, this, [this](bool enabled) {
         peakingEnabled_ = enabled;
         if (!enabled) { focusPeaking_->cancel(); viewer_->clearPeakingOverlay(); }
@@ -339,7 +343,11 @@ MainWindow::MainWindow(QWidget *parent, bool enableSony)
     sonyLayout->addWidget(destinationButton_);
     sonyLayout->addWidget(destinationLabel_);
     captureMode_->addItems({tr("Single"), tr("Sequence")});
-    frameType_->addItems({tr("Light"), tr("Dark"), tr("Flat"), tr("Bias"), tr("Dark flat")});
+    frameType_->addItem(tr("Light"), int(CaptureFrameType::Light));
+    frameType_->addItem(tr("Dark"), int(CaptureFrameType::Dark));
+    frameType_->addItem(tr("Flat"), int(CaptureFrameType::Flat));
+    frameType_->addItem(tr("Bias"), int(CaptureFrameType::Bias));
+    frameType_->addItem(tr("Dark flat"), int(CaptureFrameType::DarkFlat));
     frameCount_->setRange(1, 9999);
     frameCount_->setValue(1);
     interval_->setRange(0, 86400);
@@ -390,6 +398,7 @@ MainWindow::MainWindow(QWidget *parent, bool enableSony)
     sideScroll->setMaximumWidth(320);
     sideScroll->setWidget(sidebar);
     body->addWidget(sideScroll);
+    qApp->installEventFilter(this);
     root->addLayout(body, 1);
     setCentralWidget(central);
     statusBar()->addWidget(statusKind_);
@@ -575,7 +584,7 @@ MainWindow::MainWindow(QWidget *parent, bool enableSony)
             if (directory.isEmpty()) return;
             saveDirectory_ = directory;
             static_cast<ElidedLabel *>(destinationLabel_)->setFullText(QDir::toNativeSeparators(directory));
-            sonyCaptureButton_->setEnabled(connected_ && camera_ == sony_ && !sonyCapturePending_);
+            sonyCaptureButton_->setEnabled(sonyCaptureReady());
         });
         connect(liveButton_, &QPushButton::clicked, this, [this, sony] {
             if (!connected_ || camera_ != sony_) return;
@@ -599,11 +608,12 @@ MainWindow::MainWindow(QWidget *parent, bool enableSony)
             }
         });
         connect(sonyCaptureButton_, &QPushButton::clicked, this, [this] {
-            if (!connected_ || camera_ != sony_ || saveDirectory_.isEmpty() || sequence_->active()) return;
+            if (!sonyCaptureReady()) return;
             const int frames = captureMode_->currentIndex() == 1 ? frameCount_->value() : 1;
             const qint64 exposure = shutterDurationMs(confirmedPropertyValues_.value(QStringLiteral("shutter")), bulbDuration_->value());
             sequenceExposureMs_ = exposure;
-            log(tr("Starting %1 capture(s), frame type %2 (informational).").arg(frames).arg(frameType_->currentText()));
+            sequenceFrameType_ = static_cast<CaptureFrameType>(frameType_->currentData().toInt());
+            log(tr("Starting %1 capture(s), frame type %2.").arg(frames).arg(frameType_->currentText()));
             if (sequence_->start(frames, interval_->value() * 1000, exposure)) {
                 sonyCaptureButton_->setEnabled(false);
                 liveButton_->setEnabled(false);
@@ -614,7 +624,7 @@ MainWindow::MainWindow(QWidget *parent, bool enableSony)
                 interval_->setEnabled(false);
                 bulbDuration_->setEnabled(false);
                 destinationButton_->setEnabled(false);
-                cameraFocusZoom_->setEnabled(false);
+                storageDestination_->setEnabled(false);
                 for (auto *control : propertyControls_) control->setEnabled(false);
             }
         });
@@ -622,7 +632,7 @@ MainWindow::MainWindow(QWidget *parent, bool enableSony)
         connect(sequence_, &CaptureSequence::captureRequested, this, [this, sony] {
             if (!connected_ || camera_ != sony_) { sequence_->interrupted(); return; }
             liveButton_->setEnabled(false);
-            sony->captureToDirectory(saveDirectory_, bulbDuration_->value());
+            sony->captureToDirectory(saveDirectory_, bulbDuration_->value(), sequenceFrameType_);
         });
         connect(sequence_, &CaptureSequence::cancelRequested, sony, &SonyCamera::cancelCapture);
         connect(sony, &SonyCamera::captureOutcome, sequence_, &CaptureSequence::captureResult);
@@ -635,14 +645,14 @@ MainWindow::MainWindow(QWidget *parent, bool enableSony)
         });
         connect(sequence_, &CaptureSequence::finished, this, [this](bool, const QString &reason) {
             sequenceStopButton_->setEnabled(false);
-            sonyCaptureButton_->setEnabled(!shutdownRequested_ && connected_ && camera_ == sony_ && !sonyCapturePending_ && !saveDirectory_.isEmpty());
+            sonyCaptureButton_->setEnabled(sonyCaptureReady());
             captureMode_->setEnabled(!shutdownRequested_);
             frameType_->setEnabled(!shutdownRequested_);
             frameCount_->setEnabled(!shutdownRequested_);
             interval_->setEnabled(!shutdownRequested_);
             bulbDuration_->setEnabled(!shutdownRequested_);
             destinationButton_->setEnabled(!shutdownRequested_);
-            cameraFocusZoom_->setEnabled(!shutdownRequested_ && connected_ && cameraFocusZoomSelectable_);
+            storageDestination_->setEnabled(!shutdownRequested_ && connected_ && destinationSelectable_);
             for (auto it = propertyControls_.cbegin(); it != propertyControls_.cend(); ++it)
                 it.value()->setEnabled(!shutdownRequested_ && connected_ && propertySelectable_.value(it.key()));
             sequenceStatus_->setText(reason);
@@ -679,7 +689,7 @@ MainWindow::MainWindow(QWidget *parent, bool enableSony)
         });
         connect(sony, &SonyCamera::captureStateChanged, this, [this](bool pending, const QString &message) {
             sonyCapturePending_ = pending;
-            sonyCaptureButton_->setEnabled(!shutdownRequested_ && camera_ == sony_ && connected_ && !pending && !sequence_->active() && !saveDirectory_.isEmpty());
+            sonyCaptureButton_->setEnabled(sonyCaptureReady());
             liveButton_->setEnabled(!shutdownRequested_ && camera_ == sony_ && connected_ && !pending);
             if (!message.isEmpty()) {
                 statusBar()->showMessage(message, 10000);
@@ -790,7 +800,7 @@ void MainWindow::attachBackend(CameraBackend *backend, bool simulated)
             peakingButton_->setChecked(false);
             peakingButton_->setEnabled(false);
         } else peakingButton_->setEnabled(sonyLiveRequested_);
-        sonyCaptureButton_->setEnabled(!shutdownRequested_ && !simulated && connected && !sonyCapturePending_ && !sequence_->active() && !saveDirectory_.isEmpty());
+        sonyCaptureButton_->setEnabled(sonyCaptureReady());
         if (!connected && !simulated && !sonyReconnecting_) {
             sonyLiveRequested_ = false;
             liveButton_->setText(tr("Start live view"));
@@ -852,6 +862,13 @@ void MainWindow::updateConnectionControls()
     refreshButton_->setEnabled(selectable);
 }
 
+bool MainWindow::sonyCaptureReady() const
+{
+    return !shutdownRequested_ && camera_ == sony_ && connected_ && destinationKnown_ &&
+           confirmedDestination_ != QLatin1String("Camera only") && !saveDirectory_.isEmpty() &&
+           !sonyCapturePending_ && !sequence_->active();
+}
+
 void MainWindow::finishSonyShutdown(bool clean)
 {
     if (!shutdownRequested_ || shutdownFinished_) return;
@@ -864,19 +881,39 @@ void MainWindow::finishSonyShutdown(bool clean)
 void MainWindow::updateProperties(const QList<CameraProperty> &allProperties)
 {
     QList<CameraProperty> properties;
-    bool hasCameraZoom = false;
+    bool foundDestination = false;
     for (const auto &property : allProperties) {
-        if (property.id == QLatin1String("focusMagnification")) {
-            hasCameraZoom = true;
-            cameraFocusZoomConfirmed_ = property.value;
-            cameraFocusZoomSelectable_ = property.writable && property.choices.contains(property.value);
-            const QSignalBlocker blocker(cameraFocusZoom_);
-            refreshPropertyCombo(cameraFocusZoom_, property, !capturing_ && !shutdownRequested_ && !sequence_->active());
-        } else properties.append(property);
+        if (property.id != QLatin1String("storageDestination")) { properties.append(property); continue; }
+        foundDestination = true;
+        confirmedDestination_ = property.value;
+        destinationKnown_ = confirmedDestination_ == QLatin1String("Computer only") ||
+                            confirmedDestination_ == QLatin1String("Camera only") ||
+                            confirmedDestination_ == QLatin1String("Computer + Camera");
+        destinationSelectable_ = property.writable && property.choices.contains(property.value);
+        const QSignalBlocker blocker(storageDestination_);
+        refreshPropertyCombo(storageDestination_, property, connected_ && !shutdownRequested_ &&
+                             !sonyCapturePending_ && !sequence_->active());
     }
-    cameraFocusZoomLabel_->setVisible(hasCameraZoom);
-    cameraFocusZoom_->setVisible(hasCameraZoom);
-    if (!hasCameraZoom) cameraFocusZoomSelectable_ = false;
+    if (!foundDestination) {
+        confirmedDestination_.clear();
+        destinationKnown_ = destinationSelectable_ = false;
+        const QSignalBlocker blocker(storageDestination_);
+        storageDestination_->clear();
+        storageDestination_->addItem(tr("Unavailable"));
+        storageDestination_->setEnabled(false);
+    }
+    const bool showFolder = confirmedDestination_ != QLatin1String("Camera only");
+    destinationButton_->setVisible(showFolder);
+    destinationLabel_->setVisible(showFolder);
+    if (!sequence_->active() && !sonyCapturePending_) {
+        const auto cameraOnlyWarning = tr("Camera-only capture is unavailable: card recording cannot be confirmed.");
+        const auto bothWarning = tr("Card recording cannot be confirmed; a sequence stops after one capture.");
+        if (confirmedDestination_ == QLatin1String("Camera only")) sequenceStatus_->setText(cameraOnlyWarning);
+        else if (confirmedDestination_ == QLatin1String("Computer + Camera")) sequenceStatus_->setText(bothWarning);
+        else if (sequenceStatus_->text() == cameraOnlyWarning || sequenceStatus_->text() == bothWarning)
+            sequenceStatus_->setText(tr("Ready"));
+    }
+    sonyCaptureButton_->setEnabled(sonyCaptureReady());
     bool bulb = false;
     for (const auto &property : properties)
         if (property.id == QLatin1String("shutter") && property.value == QLatin1String("BULB")) bulb = true;
@@ -947,6 +984,33 @@ void MainWindow::displayImage()
 void MainWindow::resizeEvent(QResizeEvent *event)
 {
     QMainWindow::resizeEvent(event);
+}
+
+bool MainWindow::eventFilter(QObject *object, QEvent *event)
+{
+    if (event->type() == QEvent::Wheel) {
+        auto *widget = qobject_cast<QWidget *>(object);
+        auto *scroll = findChild<QScrollArea *>(QStringLiteral("sidebarScroll"));
+        if (widget && scroll && scroll->widget() && widget->window() == scroll->window() &&
+            scroll->widget()->isAncestorOf(widget)) {
+            for (QWidget *control = widget; control && control != scroll->widget(); control = control->parentWidget()) {
+                if (qobject_cast<QComboBox *>(control) || qobject_cast<QAbstractSpinBox *>(control) ||
+                    qobject_cast<QAbstractSlider *>(control)) {
+                    // Forward to the viewport so focused inputs never change the
+                    // camera and the sidebar remains scrollable. Combo popups
+                    // are separate windows and retain their normal wheel behavior.
+                    auto *wheel = static_cast<QWheelEvent *>(event);
+                    const QPointF local = scroll->viewport()->mapFromGlobal(wheel->globalPosition());
+                    QWheelEvent forwarded(local, wheel->globalPosition(), wheel->pixelDelta(), wheel->angleDelta(),
+                                          wheel->buttons(), wheel->modifiers(), wheel->phase(), wheel->inverted(),
+                                          wheel->source(), wheel->pointingDevice());
+                    QCoreApplication::sendEvent(scroll->viewport(), &forwarded);
+                    return true;
+                }
+            }
+        }
+    }
+    return QMainWindow::eventFilter(object, event);
 }
 
 void MainWindow::closeEvent(QCloseEvent *event)

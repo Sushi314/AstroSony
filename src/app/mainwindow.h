@@ -6,6 +6,7 @@
 #include <QMap>
 #include <QPixmap>
 #include <QStringList>
+#include "core/capturefilename.h"
 
 namespace AstroSony { class CameraBackend; class CaptureSequence; class ImagePreview; class InspectionControls; class FocusPeaking; struct CameraProperty; }
 class ImageViewer;
@@ -30,6 +31,7 @@ public:
 protected:
     void resizeEvent(QResizeEvent *event) override;
     void closeEvent(QCloseEvent *event) override;
+    bool eventFilter(QObject *object, QEvent *event) override;
 
 private:
     void updateProperties(const QList<AstroSony::CameraProperty> &properties);
@@ -37,6 +39,7 @@ private:
     void attachBackend(AstroSony::CameraBackend *backend, bool simulated);
     void updateSelection();
     void updateConnectionControls();
+    bool sonyCaptureReady() const;
     void finishSonyShutdown(bool clean);
     void displayImage();
     void log(const QString &message);
@@ -63,6 +66,7 @@ private:
     QSpinBox *interval_;
     QComboBox *captureMode_;
     QComboBox *frameType_;
+    QComboBox *storageDestination_;
     QFormLayout *sonyAcquisitionLayout_;
     QWidget *simulatorExposure_;
     QWidget *sonyControls_;
@@ -85,12 +89,8 @@ private:
     AstroSony::ImagePreview *historyPreview_;
     AstroSony::InspectionControls *inspection_;
     AstroSony::FocusPeaking *focusPeaking_;
-    QComboBox *cameraFocusZoom_;
-    QLabel *cameraFocusZoomLabel_;
     QPushButton *peakingButton_;
     bool peakingEnabled_ = false;
-    bool cameraFocusZoomSelectable_ = false;
-    QString cameraFocusZoomConfirmed_;
     QElapsedTimer liveInspectionTimer_;
     QListWidget *historyList_;
     QStringList historyQueue_;
@@ -114,6 +114,10 @@ private:
     bool sonyCapturePending_ = false;
     quint64 sonyConnectionAttempt_ = 0;
     QString saveDirectory_;
+    QString confirmedDestination_;
+    bool destinationKnown_ = false;
+    bool destinationSelectable_ = false;
+    AstroSony::CaptureFrameType sequenceFrameType_ = AstroSony::CaptureFrameType::Light;
     bool shutdownRequested_ = false;
     bool shutdownFinished_ = false;
     bool capturing_ = false;

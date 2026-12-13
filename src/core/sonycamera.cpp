@@ -33,7 +33,8 @@ const PropertyDefinition propertyDefinitions[] = {
     {SCRSDK::CrDeviceProperty_ShutterSpeed, "shutter", "Shutter", PropertyKind::Shutter},
     {SCRSDK::CrDeviceProperty_FNumber, "aperture", "Aperture", PropertyKind::Aperture},
     {SCRSDK::CrDeviceProperty_FocusMode, "focus", "Focus mode", PropertyKind::Focus},
-    {SCRSDK::CrDeviceProperty_Focus_Magnifier_Setting, "focusMagnification", "Camera focus zoom", PropertyKind::FocusMagnification},
+    {SCRSDK::CrDeviceProperty_StillImageStoreDestination, "storageDestination", "Save to", PropertyKind::StorageDestination},
+    {SCRSDK::CrDeviceProperty_LiveView_Image_Quality, "liveViewQuality", "Live view quality", PropertyKind::LiveViewQuality},
     {SCRSDK::CrDeviceProperty_FileType, "fileType", "File format", PropertyKind::FileType},
     {SCRSDK::CrDeviceProperty_StillImageQuality, "imageQuality", "Image quality", PropertyKind::ImageQuality},
     {SCRSDK::CrDeviceProperty_BatteryRemain, "battery", "Battery", PropertyKind::Battery},
@@ -82,7 +83,7 @@ QString cameraId(const SCRSDK::ICrCameraObjectInfo *info)
 class SonyWorker final : public QObject {
     Q_OBJECT
     enum class State { Idle, Connecting, Connected, Disconnecting, Waiting, StalledConnecting, StalledDisconnecting };
-    enum class Event { Connected, Disconnected, Error, PropertyChanged };
+    enum class Event { Connected, Disconnected, Error, PropertyChanged, Warning };
     enum class BulbTimer { Unknown, Unsupported, Off, On };
 
     // Each SDK Connect gets a distinct callback identity. Retain callbacks until
@@ -93,6 +94,7 @@ class SonyWorker final : public QObject {
         void OnConnected(SCRSDK::DeviceConnectionVersioin) override { post(Event::Connected, 0); }
         void OnDisconnected(CrInt32u code) override { post(Event::Disconnected, code); }
         void OnError(CrInt32u code) override { post(Event::Error, code); }
+        void OnWarning(CrInt32u code) override { post(Event::Warning, code); }
         void OnPropertyChanged() override { post(Event::PropertyChanged, 0); }
         void OnPropertyChangedCodes(CrInt32u, CrInt32u *) override { post(Event::PropertyChanged, 0); }
         void OnCompleteDownload(CrChar *filename, CrInt32u type) override
@@ -126,7 +128,15 @@ public:
         connect(timer_, &QTimer::timeout, this, &SonyWorker::timeout);
         propertyTimer_->setSingleShot(true);
         connect(propertyTimer_, &QTimer::timeout, this, &SonyWorker::refreshProperties);
-        connect(media_, &SonyMediaSession::frameReady, this, &SonyWorker::liveViewFrame);
+        connect(media_, &SonyMediaSession::frameReady, this, [this](const QImage &image) {
+            if (frameCount_++ == 0) emit diagnosticMessage(QStringLiteral("Live view source: %1 × %2 pixels.").arg(image.width()).arg(image.height()));
+            if (frameTimer_.isValid() && frameTimer_.elapsed() >= 5000) {
+                emit diagnosticMessage(QStringLiteral("Live view delivered %1 fps over %2 seconds (application polling target at most 10 fps).")
+                    .arg(double(frameCount_) * 1000.0 / frameTimer_.elapsed(), 0, 'f', 1).arg(frameTimer_.elapsed() / 1000));
+                frameTimer_.invalidate();
+            }
+            emit liveViewFrame(image);
+        });
         connect(media_, &SonyMediaSession::capturedImageReady, this, &SonyWorker::capturedImage);
         connect(media_, &SonyMediaSession::fileTransferred, this, &SonyWorker::fileTransferred);
         connect(media_, &SonyMediaSession::captureStateChanged, this, &SonyWorker::captureStateChanged);
@@ -209,6 +219,7 @@ public:
 
     void setProperty(const QString &id, const QString &value)
     {
+        if (id == QStringLiteral("liveViewQuality")) qualityPreferenceAttempted_ = true;
         if (state_ != State::Connected || !handle_) {
             emit errorOccurred(QStringLiteral("Sony camera is not connected."));
             return;
@@ -245,14 +256,9 @@ public:
                 const auto values = SonyPropertyValues::decodeChoices(property.GetValueType(), bytes);
                 const auto raw = SonyPropertyValues::findChoice(definition->kind, values, value);
                 if (!raw) break;
-                const bool magnification = definition->kind == PropertyKind::FocusMagnification;
-                if ((!magnification && property.GetCurrentValue() == *raw) ||
-                    (magnification && (property.GetCurrentValue() >> 32) == (*raw >> 32))) { sent = true; break; }
-                // Sony's invalid-position sentinel refreshes the focus frame;
-                // selecting a point on the camera is not implied here.
-                const auto requested = magnification ? ((*raw & 0xffffffff00000000ULL) | 0xffffffffULL) : *raw;
+                if (property.GetCurrentValue() == *raw) { sent = true; break; }
+                const auto requested = *raw;
                 property.SetCurrentValue(requested);
-                if (magnification) property.SetValueType(SCRSDK::CrDataType_UInt64);
                 const auto writeResult = SCRSDK::SetDeviceProperty(handle_, &property);
                 emit diagnosticMessage(QStringLiteral("Sony SetDeviceProperty(%1) returned %2").arg(id, sdkError(writeResult)));
                 if (writeResult != SCRSDK::CrError_None) {
@@ -285,12 +291,24 @@ public:
             emit errorOccurred(QStringLiteral("Live view cannot be started during a timed BULB exposure."));
             return;
         }
+        if (!qualityPreferenceAttempted_ && pendingProperty_.isEmpty()) {
+            qualityPreferenceAttempted_ = true;
+            refreshProperties();
+            if (qualityWritable_ && qualityChoices_.contains(QStringLiteral("High")) && qualityCurrent_ != QStringLiteral("High"))
+                setProperty(QStringLiteral("liveViewQuality"), QStringLiteral("High"));
+        }
+        emit diagnosticMessage(QStringLiteral("Live view quality: %1; available: %2; %3.")
+            .arg(qualityCurrent_.isEmpty() ? QStringLiteral("unavailable") : qualityCurrent_,
+                 qualityChoices_.isEmpty() ? QStringLiteral("not reported") : qualityChoices_.join(QStringLiteral(", ")),
+                 qualityWritable_ ? QStringLiteral("writable") : QStringLiteral("read-only or unavailable")));
+        frameCount_ = 0;
+        frameTimer_.start();
         wantsLiveView_ = true;
         media_->startLiveView(handle_);
     }
     void stopLiveView() { wantsLiveView_ = false; media_->stopLiveView(); }
     void acknowledgeLiveViewFrame() { media_->acknowledgeFrame(); }
-    void captureToDirectory(const QString &directory, int bulbSeconds)
+    void captureToDirectory(const QString &directory, int bulbSeconds, CaptureFrameType frameType)
     {
         const auto reject = [this](const QString &message) { emit errorOccurred(message); emit captureOutcome(false); };
         if (capturePending_) {
@@ -330,8 +348,12 @@ public:
             reject(QStringLiteral("Set the camera drive mode to Single Shooting for timed BULB; self-timers and continuous modes cannot be timed accurately by AstroSony."));
         } else if (shutterBulb_ && intervalKnown_ && interval_ != SCRSDK::CrIntervalRecMode_OFF) {
             reject(QStringLiteral("Turn off the camera's interval shooting function before starting timed BULB."));
+        } else if (!destinationKnown_) {
+            reject(QStringLiteral("Camera save destination is unavailable. Check the camera connection and save settings."));
+        } else if (cardRequired_ && !cardProblem_.isEmpty()) {
+            reject(cardProblem_);
         } else if (!hostTransferEnabled_) {
-            reject(QStringLiteral("Camera storage destination must include the host computer before capture."));
+            reject(QStringLiteral("Camera-only capture is unavailable: the Sony SDK does not confirm that this specific image was written to the memory card. Select Computer only to capture, or use the camera shutter to save directly to the card."));
         } else {
             QStringList expected;
             if (fileTypeKnown_ && fileType_ == SCRSDK::CrFileType_Jpeg) expected = {QStringLiteral("jpg")};
@@ -341,7 +363,7 @@ public:
                 else if (rawSave_ == SCRSDK::CrPropertyRAWJPCSaveImage_JPEGOnly) expected = {QStringLiteral("jpg")};
                 else if (rawSave_ == SCRSDK::CrPropertyRAWJPCSaveImage_RAWOnly) expected = {QStringLiteral("arw")};
             }
-            if (expected.isEmpty()) {
+            if (hostTransferEnabled_ && expected.isEmpty()) {
                 reject(QStringLiteral("Capture requires a confirmed JPEG or RAW transfer format; check the camera's file format and PC save settings."));
                 return;
             }
@@ -351,7 +373,7 @@ public:
                 if (!longExposureNrKnown_)
                     emit diagnosticMessage(QStringLiteral("Long-exposure noise reduction status unavailable; check the camera menu. If enabled, transfer may be delayed."));
             }
-            media_->capture(handle_, directory, expected, shutterBulb_ ? qint64(bulbSeconds) * 1000 : shutterExposureMs_, shutterBulb_);
+            media_->capture(handle_, directory, expected, shutterBulb_ ? qint64(bulbSeconds) * 1000 : shutterExposureMs_, shutterBulb_, !hostTransferEnabled_, cardRequired_, frameType);
         }
     }
     void cancelExposure() { media_->cancelCapture(); }
@@ -382,6 +404,11 @@ private:
         bulbTimer_ = BulbTimer::Unknown;
         exposureKnown_ = shutterTypeKnown_ = driveKnown_ = longExposureNrKnown_ = silentKnown_ = intervalKnown_ = false;
         hostTransferEnabled_ = false;
+        destinationKnown_ = cardRequired_ = false;
+        cardProblem_.clear();
+        qualityWritable_ = false;
+        qualityCurrent_.clear();
+        qualityChoices_.clear();
         fileTypeKnown_ = rawSaveKnown_ = false;
         SCRSDK::CrDeviceProperty *properties = nullptr;
         CrInt32 count = 0;
@@ -391,6 +418,9 @@ private:
         bool confirmed = false;
         if (result == SCRSDK::CrError_None && properties && count >= 0) {
             bool timerPresent = false;
+            quint64 cardStatus[2] = {}, cardRemaining[2] = {};
+            bool cardStatusKnown[2] = {}, cardRemainingKnown[2] = {};
+            quint64 recordingMedia = 0;
             for (CrInt32 i = 0; i < count; ++i) {
                 const auto &p = properties[i];
                 if (p.GetCode() == SCRSDK::CrDeviceProperty_BulbTimerSetting) {
@@ -431,14 +461,35 @@ private:
                     emit diagnosticMessage(QStringLiteral("Long-exposure noise reduction property value: %1%2").arg(p.GetCurrentValue()).arg(p.GetCurrentValue() == SCRSDK::CrLongExposureNR_On ? QStringLiteral(" (enabled; transfer may be delayed)") : QString()));
                 } else if (p.GetCode() == SCRSDK::CrDeviceProperty_StillImageStoreDestination) {
                     const auto destination = p.GetCurrentValue();
+                    destinationKnown_ = destination >= SCRSDK::CrStillImageStoreDestination_HostPC &&
+                                        destination <= SCRSDK::CrStillImageStoreDestination_HostPCAndMemoryCard;
                     hostTransferEnabled_ = destination == SCRSDK::CrStillImageStoreDestination_HostPC ||
                                            destination == SCRSDK::CrStillImageStoreDestination_HostPCAndMemoryCard;
+                    cardRequired_ = destination == SCRSDK::CrStillImageStoreDestination_MemoryCard ||
+                                    destination == SCRSDK::CrStillImageStoreDestination_HostPCAndMemoryCard;
+                } else if (p.GetCode() == SCRSDK::CrDeviceProperty_RecordingMedia) {
+                    recordingMedia = p.GetCurrentValue();
+                } else if (p.GetCode() == SCRSDK::CrDeviceProperty_MediaSLOT1_Status || p.GetCode() == SCRSDK::CrDeviceProperty_MediaSLOT2_Status) {
+                    const int index = p.GetCode() == SCRSDK::CrDeviceProperty_MediaSLOT1_Status ? 0 : 1;
+                    cardStatusKnown[index] = true; cardStatus[index] = p.GetCurrentValue();
+                } else if (p.GetCode() == SCRSDK::CrDeviceProperty_MediaSLOT1_RemainingNumber || p.GetCode() == SCRSDK::CrDeviceProperty_MediaSLOT2_RemainingNumber) {
+                    const int index = p.GetCode() == SCRSDK::CrDeviceProperty_MediaSLOT1_RemainingNumber ? 0 : 1;
+                    cardRemainingKnown[index] = true; cardRemaining[index] = p.GetCurrentValue();
                 } else if (p.GetCode() == SCRSDK::CrDeviceProperty_FileType) {
                     fileTypeKnown_ = true; fileType_ = p.GetCurrentValue();
                 } else if (p.GetCode() == SCRSDK::CrDeviceProperty_RAW_J_PC_Save_Image) {
                     rawSaveKnown_ = true; rawSave_ = p.GetCurrentValue();
                 }
             }
+            // Validate only a slot explicitly selected by the camera. Sort and
+            // simultaneous recording require camera-specific policy; let the
+            // camera report failure instead of guessing which slot it will use.
+            const int activeSlot = recordingMedia == SCRSDK::CrRecordingMedia_Slot1 ? 0 :
+                                   recordingMedia == SCRSDK::CrRecordingMedia_Slot2 ? 1 : -1;
+            if (activeSlot >= 0 && cardStatusKnown[activeSlot] && cardStatus[activeSlot] != SCRSDK::CrSlotStatus_OK)
+                cardProblem_ = QStringLiteral("Camera card slot %1 is unavailable, locked, or has an error. Check the card and camera display.").arg(activeSlot + 1);
+            else if (activeSlot >= 0 && cardRemainingKnown[activeSlot] && cardRemaining[activeSlot] == 0)
+                cardProblem_ = QStringLiteral("Camera card slot %1 reports no remaining shots. Replace the card or free space.").arg(activeSlot + 1);
             if (!timerPresent && model_.compare(QStringLiteral("ILCE-7M4"), Qt::CaseInsensitive) == 0) {
                 // Sony SDK 2.02 Device Property List: this model does not implement
                 // BulbTimerSetting. A failed/unreadable read is never treated as absence.
@@ -463,11 +514,17 @@ private:
                     }
                     const QString id = QString::fromLatin1(definition.id);
                     const bool writable = definition.kind != PropertyKind::Battery && property.IsSetEnableCurrentValue() && !choices.isEmpty();
+                    if (definition.kind == PropertyKind::LiveViewQuality) {
+                        qualityCurrent_ = SonyPropertyValues::format(definition.kind, property.GetCurrentValue());
+                        qualityChoices_ = choices;
+                        qualityWritable_ = writable;
+                        // A fixed or read-only quality is still logged, but is
+                        // not useful as an interactive setting in the sidebar.
+                        if (!writable || choices.size() < 2) break;
+                    }
                     updated.append({id, QString::fromLatin1(definition.label),
                                     SonyPropertyValues::format(definition.kind, property.GetCurrentValue()), choices, writable});
-                    if (id == pendingProperty_ && (definition.kind == PropertyKind::FocusMagnification
-                        ? (property.GetCurrentValue() >> 32) == (pendingValue_ >> 32)
-                        : property.GetCurrentValue() == pendingValue_)) confirmed = true;
+                    if (id == pendingProperty_ && property.GetCurrentValue() == pendingValue_) confirmed = true;
                     break;
                 }
             }
@@ -662,7 +719,7 @@ private:
     }
     void callback(quint64 generation, Event event, CrInt32u code)
     {
-        const auto name = event == Event::Connected ? QStringLiteral("OnConnected") : event == Event::Disconnected ? QStringLiteral("OnDisconnected") : event == Event::Error ? QStringLiteral("OnError") : QStringLiteral("OnPropertyChanged");
+        const auto name = event == Event::Connected ? QStringLiteral("OnConnected") : event == Event::Disconnected ? QStringLiteral("OnDisconnected") : event == Event::Error ? QStringLiteral("OnError") : event == Event::Warning ? QStringLiteral("OnWarning") : QStringLiteral("OnPropertyChanged");
         emit diagnosticMessage(QStringLiteral("Sony %1: %2 (generation %3%4)").arg(name, sdkError(code)).arg(generation).arg(generation == generation_ ? QString() : QStringLiteral(", stale")));
         if (generation != generation_) return;
         if (event == Event::Connected && (state_ == State::Connecting || state_ == State::StalledConnecting)) {
@@ -673,7 +730,7 @@ private:
             publishedConnected_ = true;
             emit connectionChanged(true);
             refreshProperties();
-            if (wantsLiveView_) media_->startLiveView(handle_);
+            if (wantsLiveView_) startLiveView();
             emit statusChanged(QStringLiteral("Sony camera connected."));
             emit operationBusyChanged(false);
         } else if (event == Event::Disconnected) {
@@ -712,6 +769,13 @@ private:
                 if (publishedConnected_) { publishedConnected_ = false; emit connectionChanged(false); }
                 emit statusChanged(QStringLiteral("Sony camera disconnected. Waiting for SDK cleanup..."));
                 timer_->start(disconnectTimeoutMs_);
+            }
+        } else if (event == Event::Warning && state_ == State::Connected) {
+            if (code == SCRSDK::CrNotify_Captured_Event) {
+                emit diagnosticMessage(QStringLiteral("Sony CrNotify_Captured_Event: camera reports captured image."));
+                media_->cameraCaptureCompleted();
+            } else if (code == SCRSDK::CrWarning_File_StorageFull) {
+                media_->cameraStorageError();
             }
         } else if (event == Event::PropertyChanged && state_ == State::Connected) {
             if (!propertyTimer_->isActive() || propertyTimer_->remainingTime() > 50) propertyTimer_->start(50);
@@ -762,6 +826,13 @@ private:
     quint64 exposure_ = 0, shutterType_ = 0, drive_ = 0, silent_ = 0, interval_ = 0;
     qint64 shutterExposureMs_ = 0;
     bool hostTransferEnabled_ = false;
+    bool destinationKnown_ = false, cardRequired_ = false;
+    QString cardProblem_;
+    bool qualityPreferenceAttempted_ = false, qualityWritable_ = false;
+    QString qualityCurrent_;
+    QStringList qualityChoices_;
+    QElapsedTimer frameTimer_;
+    int frameCount_ = 0;
     bool fileTypeKnown_ = false;
     bool rawSaveKnown_ = false;
     quint64 fileType_ = 0;
@@ -813,7 +884,7 @@ void SonyCamera::setProperty(const QString &id, const QString &value) { QMetaObj
 void SonyCamera::startLiveView() { QMetaObject::invokeMethod(worker_, &SonyWorker::startLiveView, Qt::QueuedConnection); }
 void SonyCamera::stopLiveView() { QMetaObject::invokeMethod(worker_, &SonyWorker::stopLiveView, Qt::QueuedConnection); }
 void SonyCamera::acknowledgeLiveViewFrame() { QMetaObject::invokeMethod(worker_, &SonyWorker::acknowledgeLiveViewFrame, Qt::QueuedConnection); }
-void SonyCamera::captureToDirectory(const QString &directory, int bulbSeconds) { QMetaObject::invokeMethod(worker_, [worker = worker_, directory, bulbSeconds] { worker->captureToDirectory(directory, bulbSeconds); }, Qt::QueuedConnection); }
+void SonyCamera::captureToDirectory(const QString &directory, int bulbSeconds, CaptureFrameType frameType) { QMetaObject::invokeMethod(worker_, [worker = worker_, directory, bulbSeconds, frameType] { worker->captureToDirectory(directory, bulbSeconds, frameType); }, Qt::QueuedConnection); }
 void SonyCamera::capture(int) { emit errorOccurred(QStringLiteral("Sony capture is not available in this discovery milestone.")); }
 void SonyCamera::cancelCapture() { QMetaObject::invokeMethod(worker_, &SonyWorker::cancelExposure, Qt::QueuedConnection); }
 } // namespace AstroSony
