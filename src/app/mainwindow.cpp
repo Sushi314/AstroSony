@@ -435,11 +435,27 @@ MainWindow::MainWindow(QWidget *parent, bool enableSony)
     sonyLayout->addWidget(destinationLabel_);
     captureMode_->setObjectName(QStringLiteral("captureMode"));
     static_cast<SegmentedSwitch *>(captureMode_)->setCurrentIndex(0);
-    frameType_->addItem(tr("Light"), int(CaptureFrameType::Light));
-    frameType_->addItem(tr("Dark"), int(CaptureFrameType::Dark));
-    frameType_->addItem(tr("Flat"), int(CaptureFrameType::Flat));
-    frameType_->addItem(tr("Bias"), int(CaptureFrameType::Bias));
-    frameType_->addItem(tr("Dark flat"), int(CaptureFrameType::DarkFlat));
+    frameType_->setObjectName(QStringLiteral("frameType"));
+    const auto addFrameType = [this](const QString &name, CaptureFrameType type, const QString &tip) {
+        frameType_->addItem(name, int(type));
+        frameType_->setItemData(frameType_->count() - 1, tip, Qt::ToolTipRole);
+    };
+    addFrameType(tr("Light"), CaptureFrameType::Light,
+                 tr("Main image of your target. Frame and focus, then take about 10–50 exposures."));
+    addFrameType(tr("Dark"), CaptureFrameType::Dark,
+                 tr("Measures sensor noise. Cover the scope; match light exposure, ISO and temperature. Take about 10–20."));
+    addFrameType(tr("Flat"), CaptureFrameType::Flat,
+                 tr("Corrects uneven illumination and vignetting. Keep the same focus and optical setup; point at an evenly lit surface. Take about 10–20."));
+    addFrameType(tr("Bias"), CaptureFrameType::Bias,
+                 tr("Measures camera read noise. Cover the scope and use the fastest shutter speed at the same ISO. Take about 20–50."));
+    addFrameType(tr("Dark flat"), CaptureFrameType::DarkFlat,
+                 tr("Calibrates flats. Cover the scope and match the flat exposure and ISO. Take about 10–20."));
+    addFrameType(tr("Test Image"), CaptureFrameType::TestImage,
+                 tr("Checks framing, focus and exposure before your main images. Take a short test exposure."));
+    connect(frameType_, &QComboBox::currentIndexChanged, this, [this](int index) {
+        frameType_->setToolTip(frameType_->itemData(index, Qt::ToolTipRole).toString());
+    });
+    frameType_->setToolTip(frameType_->itemData(frameType_->currentIndex(), Qt::ToolTipRole).toString());
     frameCount_->setRange(1, 9999);
     frameCount_->setValue(1);
     interval_->setRange(0, 86400);

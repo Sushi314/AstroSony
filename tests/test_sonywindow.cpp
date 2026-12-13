@@ -5,6 +5,7 @@
 #include "core/sonycamera.h"
 
 #include <QApplication>
+#include <QAbstractItemView>
 #include <QBuffer>
 #include <QCheckBox>
 #include <QComboBox>
@@ -12,6 +13,7 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QHelpEvent>
 #include <QLineEdit>
 #include <QLabel>
 #include <QPushButton>
@@ -26,6 +28,7 @@
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QToolButton>
+#include <QToolTip>
 #include <QWheelEvent>
 #include <QtTest>
 
@@ -50,7 +53,58 @@ private slots:
     void liveViewConfirmationAndTimeout();
     void wheelDoesNotWriteCamera();
     void compactCameraSwitches();
+    void frameTypeGuidance();
 };
+
+void SonyWindowTest::frameTypeGuidance()
+{
+    FakeReset();
+    MainWindow window;
+    window.resize(900, 700);
+    window.show();
+    auto *cameras = window.findChild<QComboBox *>(QStringLiteral("cameraCombo"));
+    auto *connection = window.findChild<QPushButton *>(QStringLiteral("connectionButton"));
+    QVERIFY(cameras && connection);
+    QTRY_COMPARE(cameras->count(), 2);
+    cameras->setCurrentIndex(1);
+    QTRY_VERIFY(connection->isEnabled());
+    connection->click();
+    QTRY_COMPARE(FakeConnectCount(), 1);
+    FakeConnected();
+    QTRY_COMPARE(connection->text(), QStringLiteral("Disconnect"));
+    auto *frames = window.findChild<QComboBox *>(QStringLiteral("frameType"));
+    QVERIFY(frames);
+    const QStringList expected{QStringLiteral("Light"), QStringLiteral("Dark"),
+                               QStringLiteral("Flat"), QStringLiteral("Bias"),
+                               QStringLiteral("Dark flat"), QStringLiteral("Test Image")};
+    QCOMPARE(frames->count(), expected.size());
+    for (int i = 0; i < frames->count(); ++i) {
+        QCOMPARE(frames->itemText(i), expected.at(i));
+        const QString tip = frames->itemData(i, Qt::ToolTipRole).toString();
+        QVERIFY2(!tip.isEmpty(), qPrintable(expected.at(i)));
+        frames->setCurrentIndex(i);
+        QCOMPARE(frames->toolTip(), tip);
+    }
+    QCOMPARE(frames->itemData(frames->findText(QStringLiteral("Test Image"))).toInt(),
+             int(AstroSony::CaptureFrameType::TestImage));
+    frames->showPopup();
+    auto *view = frames->view();
+    QVERIFY(view);
+    QTRY_VERIFY(view->isVisible());
+    const int flat = frames->findText(QStringLiteral("Flat"));
+    const QRect itemRect = view->visualRect(view->model()->index(flat, 0));
+    QVERIFY(itemRect.isValid());
+    const QPoint pos = itemRect.center();
+    QHelpEvent help(QEvent::ToolTip, pos, view->viewport()->mapToGlobal(pos));
+    QCoreApplication::sendEvent(view->viewport(), &help);
+    QTRY_VERIFY(QToolTip::isVisible());
+    QCOMPARE(QToolTip::text(), frames->itemData(flat, Qt::ToolTipRole).toString());
+    QToolTip::hideText();
+    frames->hidePopup();
+    window.close();
+    QTimer::singleShot(100, [] { FakeDisconnectedCode(0); });
+    QTRY_VERIFY(!window.isVisible());
+}
 
 void SonyWindowTest::compactCameraSwitches()
 {

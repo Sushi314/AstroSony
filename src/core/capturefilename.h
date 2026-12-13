@@ -16,7 +16,7 @@
 namespace AstroSony {
 
 // Stable identifiers, independent of translated labels in the user interface.
-enum class CaptureFrameType { Light, Dark, Flat, Bias, DarkFlat };
+enum class CaptureFrameType { Light, Dark, Flat, Bias, DarkFlat, TestImage };
 
 inline QString frameTypeSuffix(CaptureFrameType type)
 {
@@ -26,6 +26,7 @@ inline QString frameTypeSuffix(CaptureFrameType type)
     case CaptureFrameType::Flat: return QStringLiteral("Flat");
     case CaptureFrameType::Bias: return QStringLiteral("Bias");
     case CaptureFrameType::DarkFlat: return QStringLiteral("DarkFlat");
+    case CaptureFrameType::TestImage: return QStringLiteral("TestImage");
     }
     return {};
 }
@@ -51,7 +52,7 @@ inline QStringList captureTargetPaths(const QStringList &sources, const QString 
         checkedStems.insert(stem.toCaseFolded());
         const QString prefix = QRegularExpression::escape(stem);
         const QRegularExpression grouped(
-            QStringLiteral("^%1_(?:Light|Dark|Flat|Bias|DarkFlat)(?:_(\\d+))?\\.(?:ARW|JPE?G)$").arg(prefix),
+            QStringLiteral("^%1_(?:Light|Dark|Flat|Bias|DarkFlat|TestImage)(?:_(\\d+))?\\.(?:ARW|JPE?G)$").arg(prefix),
             QRegularExpression::CaseInsensitiveOption);
         const QRegularExpression native(
             QStringLiteral("^%1\\.(?:ARW|JPE?G)$").arg(prefix),

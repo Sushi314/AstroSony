@@ -11,6 +11,7 @@ private slots:
     void frameTypes_data();
     void frameTypes();
     void pairUsesSameCollisionSuffix();
+    void testImageReservesSharedStem();
     void unrelatedImagesCannotFormFalsePairs();
     void nativeImageNameReservesSharedStem();
     void rejectsAmbiguousOrInvalidInputs();
@@ -32,6 +33,27 @@ void TestCaptureFilename::frameTypes_data()
     QTest::newRow("flat") << int(AstroSony::CaptureFrameType::Flat) << QStringLiteral("DSC01288_Flat.ARW");
     QTest::newRow("bias") << int(AstroSony::CaptureFrameType::Bias) << QStringLiteral("DSC01288_Bias.ARW");
     QTest::newRow("dark flat") << int(AstroSony::CaptureFrameType::DarkFlat) << QStringLiteral("DSC01288_DarkFlat.ARW");
+    QTest::newRow("test image") << int(AstroSony::CaptureFrameType::TestImage) << QStringLiteral("DSC01288_TestImage.ARW");
+}
+
+void TestCaptureFilename::testImageReservesSharedStem()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    QFile existing(tmp.filePath(QStringLiteral("DSC01288_TestImage.JPG")));
+    QVERIFY(existing.open(QIODevice::WriteOnly));
+    existing.write("original");
+    existing.close();
+    const auto pair = AstroSony::captureTargetPaths(
+        {QStringLiteral("DSC01288.ARW"), QStringLiteral("DSC01288.JPG")}, tmp.path(),
+        AstroSony::CaptureFrameType::TestImage);
+    QCOMPARE(pair, (QStringList{tmp.filePath(QStringLiteral("DSC01288_TestImage_1.ARW")),
+                                tmp.filePath(QStringLiteral("DSC01288_TestImage_1.JPG"))}));
+    QCOMPARE(AstroSony::captureTargetPaths({QStringLiteral("DSC01288.ARW")}, tmp.path(),
+                                           AstroSony::CaptureFrameType::Light),
+             QStringList{tmp.filePath(QStringLiteral("DSC01288_Light_1.ARW"))});
+    QVERIFY(existing.open(QIODevice::ReadOnly));
+    QCOMPARE(existing.readAll(), QByteArray("original"));
 }
 
 void TestCaptureFilename::frameTypes()

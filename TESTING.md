@@ -2,6 +2,8 @@
 
 ## Current Sony development build
 
+The Test Image frame type and hover guidance change built with Qt 6.8.3 on Windows. CTest passed **13/13 in Debug (63.20 s)**, **13/13 in Release (53.79 s)**, and **9/9** in a simulator-only Debug build (5.52 s). The GUI test sends a tooltip event to an item in the open frame-type list; filename tests cover the new suffix and collisions. These tests did not operate a physical camera.
+
 The current Windows x64 build used Qt 6.8.3 and Sony SDK 2.02.00. CTest passed **13/13 in Debug (64.11 s)** and **13/13 in Release (54.73 s)**; the simulator-only Debug build passed **9/9 (5.33 s)**. Fake-SDK tests cover 1,000 individual camera-only temporary transfers, missing and incomplete transfers, card status and cancellation, BULB, collision handling, persistent naming and property readback. Toggle geometry tests and fake-Sony screenshots were exercised with Qt scale factors 1, 1.5 and 2; the Windows system display setting itself was not changed. The deployed Release application started and closed with PATH restricted to Windows system directories. Linux, ARM64 and Qt 6.8.2 were not tested.
 
 ### Opt-in hardware utility

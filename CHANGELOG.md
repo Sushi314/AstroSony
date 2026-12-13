@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added Test Image as a frame type and brief hover guidance for each frame type. Test Image computer filenames use the `_TestImage` suffix.
+
 - Replaced native camera-only synchronization with a verified private temporary computer transfer for each camera-and-card capture. Added persistent host numbering for computer-only SDK filename resets, cross-format collision protection, and corrected toggle proportions. Added an explicitly invoked real-SDK hardware test utility with a per-directory 30-capture budget and setting restoration. A supervised A7 IV session used 27 captures across camera-only, computer-only and dual-destination modes, RAW/JPEG, a short BULB sequence, and reconnection. Card files were not independently read back. Windows Debug and Release passed 13/13 tests each; simulator-only Debug passed 9/9. See [TESTING](TESTING.md) for results and limits.
 
 - The preceding milestone enabled camera-only captures using Sony's capture notification and available card-writing status; dual-destination captures additionally required verified host transfers. The notification did not identify a card file. Added compact MF/AF-C, RAW/JPG and capture-mode controls, automatic high live-view quality, and separate SDK/final filename diagnostics. Windows Debug and Release each passed 13/13 tests; simulator-only Debug passed 9/9. The user subsequently reported that native camera-only sequences failed and that SDK filenames restarted after reconnect; the new workflow above addresses those findings.
