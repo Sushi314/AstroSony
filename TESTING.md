@@ -1,5 +1,7 @@
 # Testing
 
+On Debian 13 x86-64 under WSL2, the Sony SDK 2.02-enabled Release build succeeded with GCC 14.2 and Qt 6.8.2. CTest passed **13/13** (57.80 s), using the simulator and fake SDK where applicable. The package installed, and its executable started via WSLg with the Sony runtime installed separately. A fake-Sony interface was reviewed at 1366 × 768 through WSLg. Sony's official `connect` sample compiled but was not run; USB passthrough and Linux physical-camera operation were not verified. The package's desktop-menu entry and native Debian behavior remain unverified. On Windows, the final SDK-enabled Release rebuild succeeded and CTest passed **13/13** (56.22 s). No physical captures were made in this milestone.
+
 ## Current Sony development build
 
 On the Debian 13 compatibility branch, the Windows SDK-enabled Debug and Release builds succeeded after the CMake and fake-SDK portability changes. CTest passed **13/13 in Debug (63.98 s)** and **13/13 in Release (57.69 s)**. A separate Windows simulator-only Debug build passed **9/9 (5.64 s)**. The deployed Windows Release application started and closed with PATH limited to Windows system directories. Linux shell scripts passed a syntax check in Git Bash; that is not a Linux build or execution test.

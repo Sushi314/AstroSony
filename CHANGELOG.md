@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Started a separate Debian 13 compatibility branch without changing the approved feature set. Added Linux x86-64 SDK selection, runtime staging, build/test scripts and fake-SDK portability. Windows Debug and Release each passed 13/13 CTest suites; Windows simulator-only Debug passed 9/9. Linux and Debian package verification remain blocked by the missing WSL/Debian environment and Linux SDK binaries.
+- Continued the Debian 13 compatibility branch without changing the approved feature set. The SDK-enabled Release build passed all 13 CTest suites on Debian 13 x86-64 under WSL2; the fake-camera interface was reviewed on Wayland. The Debian package installed and its executable remained running for ten seconds. Desktop-menu launch, USB passthrough, Linux camera behavior and native Debian hardware remain unverified; the package excludes Sony SDK libraries. Sony's Linux sample compiled, but its execution was blocked by automatic approval review because it may configure a device. Earlier Windows Debug and Release builds each passed 13/13 suites; simulator-only Debug passed 9/9.
 
 - Added Test Image as a frame type and brief hover guidance for each frame type. Test Image computer filenames use the `_TestImage` suffix.
 

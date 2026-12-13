@@ -4,9 +4,9 @@ AstroSony is an offline native camera-control and astronomical image acquisition
 
 ## Build
 
-For the Debian 13 compatibility branch, see [DEBIAN13](DEBIAN13.md). Linux build support is in progress and has not yet been verified on Debian or with the Linux Sony SDK.
+For Debian 13 installation and testing, see [DEBIAN13](DEBIAN13.md). An SDK-enabled Release build and all 13 automated CTest suites passed on Debian 13 x86-64 under WSL2. The installed executable launched there after the separately supplied Sony runtime was installed locally; Linux camera access and native Debian hardware remain unverified.
 
-Install a compatible Qt 6 MSVC x64 development kit including Widgets and Test, Visual Studio 2022 C++ tools and CMake. Qt 6.8.2 compatibility is a project requirement but has not yet been tested. On Windows, double-click `AstroSony Developer Command Prompt.bat` to initialize the Visual Studio x64 tools, CMake, CTest and a Qt kit under `C:/Qt`. To select another kit, set `ASTROSONY_QT_ROOT` to its directory before calling `tools/dev-env.cmd` from a Command Prompt. Then run:
+Install a compatible Qt 6 MSVC x64 development kit including Widgets and Test, Visual Studio 2022 C++ tools and CMake. Qt 6.8.2 has been tested on Debian WSL; Windows testing used Qt 6.8.3. On Windows, double-click `AstroSony Developer Command Prompt.bat` to initialize the Visual Studio x64 tools, CMake, CTest and a Qt kit under `C:/Qt`. To select another kit, set `ASTROSONY_QT_ROOT` to its directory before calling `tools/dev-env.cmd` from a Command Prompt. Then run:
 
 ```powershell
 cmake -S . -B build -G "Visual Studio 17 2022" -A x64
@@ -22,7 +22,7 @@ Supported ARW images are displayed through their embedded JPEG previews. Full se
 
 ## Sony SDK and hardware test
 
-The optional Sony backend is verified here with the Windows x64 SDK package; Linux x86-64 build support is in progress and unverified. Obtain the SDK under its own terms and extract `SimpleCli.zip` outside tracked source. Configure `ASTROSONY_SONY_SDK_ROOT` to the extracted `SimpleCli` directory, which contains `app/CRSDK` and `external/crsdk`. The local ignored directory `build-sony-sdk` contains the Windows extraction for the current installation. For example, from the developer prompt:
+The Sony backend has been physically tested with the Windows x64 SDK; the Linux SDK build has passed automated tests under WSL2 but has not been tested with a camera. Obtain the SDK under its own terms and extract `SimpleCli.zip` outside tracked source. Configure `ASTROSONY_SONY_SDK_ROOT` to the extracted `SimpleCli` directory, which contains `app/CRSDK` and `external/crsdk`. The local ignored directory `build-sony-sdk` contains the Windows extraction for the current installation. For example, from the developer prompt:
 
 ```bat
 cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DASTROSONY_SONY_SDK_ROOT="%CD%\build-sony-sdk"

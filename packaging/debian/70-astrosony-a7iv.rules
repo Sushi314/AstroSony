@@ -1,0 +1,3 @@
+# Windows testing observed this ID on an ILCE-7M4. Verify with lsusb for
+# the camera's Linux USB mode. uaccess requires an active local logind seat.
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="054c", ATTR{idProduct}=="0da7", TAG+="uaccess"

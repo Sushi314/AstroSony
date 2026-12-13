@@ -147,3 +147,7 @@ if(BUILD_TESTING)
     find_package(Qt6 6.2 REQUIRED COMPONENTS Test)
     add_subdirectory(tests)
 endif()
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    include(packaging/debian/package.cmake)
+endif()

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=AstroSony
+Comment=Sony camera control and astronomical acquisition
+Exec=/usr/lib/astrosony/AstroSony
+Icon=astrosony
+Terminal=false
+Categories=Graphics;Photography;Science;Astronomy;
+StartupNotify=true

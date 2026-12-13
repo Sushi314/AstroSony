@@ -1,0 +1,31 @@
+# Debian packaging is opt-in and includes no Sony libraries.
+option(ASTROSONY_ENABLE_DEBIAN_PACKAGE "Enable Debian 13 amd64 packaging" OFF)
+if(NOT ASTROSONY_ENABLE_DEBIAN_PACKAGE)
+    return()
+endif()
+if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+    message(FATAL_ERROR "The Debian package currently targets amd64 only")
+endif()
+if(NOT ASTROSONY_SONY_SDK_ROOT)
+    message(FATAL_ERROR "The Debian package requires a locally supplied Linux Sony SDK")
+endif()
+
+set_target_properties(AstroSony astrosony_hardware_test PROPERTIES INSTALL_RPATH "$ORIGIN")
+install(TARGETS AstroSony astrosony_hardware_test RUNTIME DESTINATION lib/astrosony)
+install(FILES packaging/debian/astrosony.desktop DESTINATION share/applications)
+install(FILES packaging/debian/astrosony.svg DESTINATION share/icons/hicolor/scalable/apps)
+install(FILES packaging/debian/70-astrosony-a7iv.rules DESTINATION lib/udev/rules.d)
+install(PROGRAMS packaging/debian/install-sony-runtime.sh DESTINATION share/doc/astrosony)
+
+set(CPACK_GENERATOR DEB)
+set(CPACK_PACKAGE_NAME astrosony)
+set(CPACK_PACKAGE_VENDOR "AstroSony")
+set(CPACK_PACKAGE_CONTACT "AstroSony maintainers")
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Sony camera control and astronomical acquisition")
+set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")
+set(CPACK_DEBIAN_PACKAGE_ARCHITECTURE amd64)
+# These Debian 13 package dependencies must be checked against the actual
+# installed binaries, including the separately supplied Sony runtime.
+set(CPACK_DEBIAN_PACKAGE_DEPENDS "libc6 (>= 2.41), libgcc-s1, libstdc++6, libqt6core6t64 (>= 6.8.2), libqt6gui6 (>= 6.8.2), libqt6widgets6 (>= 6.8.2), libxml2, libudev1")
+set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
+include(CPack)
