@@ -1,6 +1,6 @@
 #!/bin/sh
-# Configure and build on Linux. Optional second argument is the extracted,
-# locally licensed Sony SimpleCli root; omit it for a simulator-only build.
+# Configure and build on Linux. The optional second argument may be the Sony
+# distribution root (including SimpleCli.zip) or an extracted SimpleCli root.
 set -eu
 
 case ${1:-Release} in
@@ -13,9 +13,24 @@ if [ "$#" -gt 2 ]; then
 fi
 project_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 build_dir=${ASTROSONY_BUILD_DIR:-"$project_dir/build-linux-$configuration"}
-# Explicitly clear the cached SDK path when no SDK root is requested.
-sdk_root=${2:-}
-cmake -S "$project_dir" -B "$build_dir" \
-    -DCMAKE_BUILD_TYPE="$configuration" \
-    -DASTROSONY_SONY_SDK_ROOT="$sdk_root"
+if [ "$#" -ge 2 ]; then
+    sdk_input=$2
+    if [ -f "$sdk_input/SimpleCli.zip" ]; then
+        cmake -S "$project_dir" -B "$build_dir" \
+            -DCMAKE_BUILD_TYPE="$configuration" \
+            -DASTROSONY_SONY_DISTRIBUTION_ROOT="$sdk_input" \
+            -DASTROSONY_SONY_SDK_ROOT="" \
+            -DASTROSONY_ENABLE_DEBIAN_PACKAGE=ON
+    else
+        cmake -S "$project_dir" -B "$build_dir" \
+            -DCMAKE_BUILD_TYPE="$configuration" \
+            -DASTROSONY_SONY_DISTRIBUTION_ROOT="" \
+            -DASTROSONY_SONY_SDK_ROOT="$sdk_input" \
+            -DASTROSONY_ENABLE_DEBIAN_PACKAGE=ON
+    fi
+else
+    # CMake retains the previously configured SDK location. A fresh directory
+    # without an SDK builds the simulator and does not generate a package.
+    cmake -S "$project_dir" -B "$build_dir" -DCMAKE_BUILD_TYPE="$configuration"
+fi
 cmake --build "$build_dir" --parallel "${ASTROSONY_BUILD_JOBS:-2}"

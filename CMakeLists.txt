@@ -23,9 +23,30 @@ add_library(astrosony_core
 target_include_directories(astrosony_core PUBLIC src)
 target_link_libraries(astrosony_core PUBLIC Qt6::Core Qt6::Gui)
 
-# Point this at an extracted, locally licensed Sony SimpleCli SDK package.
+# Point this at a locally licensed Linux distribution, or extracted SimpleCli.
 # Neither the SDK nor its location belongs in the shared repository.
+set(ASTROSONY_SONY_DISTRIBUTION_ROOT "" CACHE PATH "Sony SDK distribution directory containing SimpleCli.zip")
 set(ASTROSONY_SONY_SDK_ROOT "" CACHE PATH "Extracted Sony Camera Remote SDK SimpleCli directory")
+set(ASTROSONY_SONY_OSS_ROOT "" CACHE PATH "Sony SDK SourceCodeOfOpenSourceSoftware directory")
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND ASTROSONY_SONY_DISTRIBUTION_ROOT)
+    set(_sony_archive "${ASTROSONY_SONY_DISTRIBUTION_ROOT}/SimpleCli.zip")
+    if(NOT EXISTS "${_sony_archive}")
+        message(FATAL_ERROR "Sony SDK distribution must contain SimpleCli.zip")
+    endif()
+    set(_sony_extracted "${CMAKE_BINARY_DIR}/sony-sdk")
+    file(SHA256 "${_sony_archive}" _sony_archive_hash)
+    if(EXISTS "${_sony_extracted}/.archive-sha256")
+        file(READ "${_sony_extracted}/.archive-sha256" _sony_previous_hash)
+    endif()
+    if(NOT _sony_archive_hash STREQUAL _sony_previous_hash OR
+       NOT EXISTS "${_sony_extracted}/app/CRSDK/CameraRemote_SDK.h")
+        file(MAKE_DIRECTORY "${_sony_extracted}")
+        file(ARCHIVE_EXTRACT INPUT "${_sony_archive}" DESTINATION "${_sony_extracted}")
+        file(WRITE "${_sony_extracted}/.archive-sha256" "${_sony_archive_hash}")
+    endif()
+    set(ASTROSONY_SONY_SDK_ROOT "${_sony_extracted}")
+    set(ASTROSONY_SONY_OSS_ROOT "${ASTROSONY_SONY_DISTRIBUTION_ROOT}/SourceCodeOfOpenSourceSoftware")
+endif()
 if(ASTROSONY_SONY_SDK_ROOT)
     set(_sony_headers "${ASTROSONY_SONY_SDK_ROOT}/app/CRSDK")
     set(_sony_runtime "${ASTROSONY_SONY_SDK_ROOT}/external/crsdk")
@@ -103,6 +124,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND ASTROSONY_SONY_SDK_ROOT)
     endfunction()
     astrosony_deploy_sony_linux(AstroSony)
     astrosony_deploy_sony_linux(astrosony_hardware_test)
+    # The old-style RPATH is inherited by dlopen-loaded Sony transports and
+    # their dependencies (RUNPATH does not propagate to indirect libraries).
+    target_link_options(AstroSony PRIVATE "LINKER:--disable-new-dtags")
+    target_link_options(astrosony_hardware_test PRIVATE "LINKER:--disable-new-dtags")
 endif()
 
 # Deploy the matching Qt runtime alongside each Windows executable so the

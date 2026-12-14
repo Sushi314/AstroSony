@@ -1,5 +1,7 @@
 # Testing
 
+The bundled-runtime package was installed through APT in a clean Debian 13 minimal root under WSL2, with no SDK or Qt preinstalled. It started offscreen as a non-root user with no library-path environment setup. A separate loader probe loaded Sony's monitoring, USB and IP libraries. A second versioned package upgraded successfully and preserved disposable test settings and a capture file. This did not test the desktop application menu, udev access, or physical camera hardware.
+
 On Debian 13 x86-64 under WSL2, the Sony SDK 2.02-enabled Release build succeeded with GCC 14.2 and Qt 6.8.2. CTest passed **13/13** (57.80 s), using the simulator and fake SDK where applicable. The package installed, and its executable started via WSLg with the Sony runtime installed separately. A fake-Sony interface was reviewed at 1366 × 768 through WSLg. Sony's official `connect` sample compiled but was not run; USB passthrough and Linux physical-camera operation were not verified. The package's desktop-menu entry and native Debian behavior remain unverified. On Windows, the final SDK-enabled Release rebuild succeeded and CTest passed **13/13** (56.22 s). No physical captures were made in this milestone.
 
 ## Current Sony development build
