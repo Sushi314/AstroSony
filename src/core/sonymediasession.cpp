@@ -1,6 +1,7 @@
 #include "sonymediasession.h"
 
 #include <QDir>
+#include <QDateTime>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
@@ -102,7 +103,7 @@ void SonyMediaSession::pollFrame()
 
 void SonyMediaSession::capture(SCRSDK::CrDeviceHandle handle, const QString &directory,
                                const QStringList &expectedExtensions, qint64 exposureDurationMs, bool bulb,
-                               bool cameraOnly, bool cardRequired, CaptureFrameType frameType)
+                               bool cameraOnly, bool cardRequired, CaptureFrameType frameType, bool handOff)
 {
     if (bulb) emit diagnosticMessage(tr("BULB requested duration: %1 ms.").arg(exposureDurationMs));
     if (pressedHandle_ || capturePending_ || (autofocusHandle_ && !autofocusBypass_)) {
@@ -122,11 +123,12 @@ void SonyMediaSession::capture(SCRSDK::CrDeviceHandle handle, const QString &dir
         emit captureOutcome(false);
         return;
     }
-    if (!cameraOnly && (directory.isEmpty() || !base.exists() || !base.isDir() || !base.isWritable())) {
+    if (!cameraOnly && !handOff && (directory.isEmpty() || !base.exists() || !base.isDir() || !base.isWritable())) {
         emit errorOccurred(tr("The save directory does not exist or is not writable."));
         emit captureOutcome(false);
         return;
     }
+    handOff_ = handOff;
     if (!autofocusBypass_ && beginAutofocus(handle, directory, expectedExtensions,
                                             exposureDurationMs, bulb, cameraOnly, cardRequired, frameType)) return;
     autofocusBypass_ = false;
@@ -184,6 +186,7 @@ void SonyMediaSession::capture(SCRSDK::CrDeviceHandle handle, const QString &dir
         bulbExposureClock_.start();
         emit diagnosticMessage(tr("BULB exposure start: issuing shutter Down."));
     }
+    emit shutterRequested(QDateTime::currentMSecsSinceEpoch());
     const auto press = SonyMedia::pressShutter(handle);
     const qint64 downLatencyMs = exposureClock.elapsed();
     if (!bulb) emit diagnosticMessage(tr("Sony shutter Down returned 0x%1 after %2 ms; capture completion remains pending.")
@@ -370,7 +373,7 @@ void SonyMediaSession::pollAutofocus()
                                .arg(indication, 0, 16).arg(autofocusClock_.elapsed()));
         autofocusBypass_ = true;
         capture(autofocusHandle_, autofocusDirectory_, autofocusExtensions_, autofocusDuration_,
-                autofocusBulb_, autofocusCameraOnly_, autofocusCardRequired_, autofocusFrameType_);
+                autofocusBulb_, autofocusCameraOnly_, autofocusCardRequired_, autofocusFrameType_, handOff_);
     } else if (autofocusClock_.elapsed() >= 5000) {
         const bool released = releaseAutofocus();
         emit errorOccurred(tr("Autofocus did not confirm focus. Aim at a higher-contrast subject, check the lens AF switch and AF w/ Shutter, or use manual focus."));
@@ -665,7 +668,7 @@ void SonyMediaSession::finishIfTransfersComplete()
     cardWritingTimer_.stop();
     capturePending_ = false;
     bool hostSaved = false;
-    if (cameraOnly_) {
+    if (cameraOnly_ || handOff_) {
         // Download completion is necessary but an empty or missing file cannot
         // confirm a transfer. Never remove other files in this staging folder.
         hostSaved = true;
@@ -686,16 +689,21 @@ void SonyMediaSession::finishIfTransfersComplete()
             if (transfer.error() != QFileDevice::NoError || bytesRead != file.size() || transfer.size() != file.size()) hostSaved = false;
             if (!hostSaved) break;
         }
-        if (hostSaved) {
+        // A client owns exactly the verified file, never an arbitrary SDK
+        // callback or the whole staging directory. Keep failed transfers.
+        if (hostSaved && handOff_) {
+            transferDirectories_.removeAll(pendingDirectory_);
+            for (const auto &path : receivedFiles_) emit verifiedTransfer(path);
+        } else if (hostSaved) {
             for (const auto &path : receivedFiles_) {
                 if (!QFile::remove(path)) { hostSaved = false; break; }
             }
         }
-        if (hostSaved) {
+        if (hostSaved && !handOff_) {
             QDir().rmdir(pendingDirectory_);
             transferDirectories_.removeAll(pendingDirectory_);
             emit diagnosticMessage(tr("Temporary camera-only transfer callback and complete local read verified; removed temporary file. Camera card file was not independently read back."));
-        } else {
+        } else if (!hostSaved) {
             emit errorOccurred(tr("The temporary transfer could not be verified or removed. Files remain for recovery at %1.").arg(pendingDirectory_));
         }
     } else {

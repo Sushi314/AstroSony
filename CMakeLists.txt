@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(AstroSony VERSION 0.1.0 LANGUAGES CXX)
+project(AstroSony VERSION 0.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -128,6 +128,25 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND ASTROSONY_SONY_SDK_ROOT)
     # their dependencies (RUNPATH does not propagate to indirect libraries).
     target_link_options(AstroSony PRIVATE "LINKER:--disable-new-dtags")
     target_link_options(astrosony_hardware_test PRIVATE "LINKER:--disable-new-dtags")
+
+    find_path(INDI_INCLUDE_DIR indiccd.h PATH_SUFFIXES libindi REQUIRED)
+    find_library(INDI_DRIVER indidriver REQUIRED)
+    find_library(LIBRAW raw_r REQUIRED)
+    find_library(CFITSIO cfitsio REQUIRED)
+    find_package(Qt6 REQUIRED COMPONENTS Concurrent)
+    add_library(astrosony_fits STATIC src/indi/fits.cpp)
+    target_include_directories(astrosony_fits PUBLIC src)
+    target_link_libraries(astrosony_fits PUBLIC Qt6::Gui PRIVATE ${LIBRAW} ${CFITSIO})
+
+    function(astrosony_indi target backend)
+        add_executable(${target} ${PROJECT_SOURCE_DIR}/src/indi/driver.cpp)
+        target_include_directories(${target} PRIVATE ${INDI_INCLUDE_DIR})
+        target_link_libraries(${target} PRIVATE ${backend} astrosony_fits Qt6::Concurrent ${INDI_DRIVER})
+    endfunction()
+    astrosony_indi(indi_astrosony astrosony_core)
+    set_target_properties(indi_astrosony PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/indi")
+    astrosony_deploy_sony_linux(indi_astrosony)
+    target_link_options(indi_astrosony PRIVATE "LINKER:--disable-new-dtags")
 endif()
 
 # Deploy the matching Qt runtime alongside each Windows executable so the

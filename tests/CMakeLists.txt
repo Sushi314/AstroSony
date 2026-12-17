@@ -193,3 +193,21 @@ if(WIN32)
     astrosony_deploy_qt(test_imageviewer)
 endif()
 add_test(NAME imageviewer COMMAND test_imageviewer)
+
+if(TARGET indi_astrosony)
+    find_package(Qt6 REQUIRED COMPONENTS Network)
+    find_program(INDISERVER indiserver REQUIRED)
+    add_library(indi_test_camera STATIC fake_sony_sdk.cpp fake_sony_properties.cpp
+        ../src/core/camerabackend.h ../src/core/sonycamera.cpp
+        ../src/core/sonypropertyvalues.cpp ../src/core/sonymedia.cpp ../src/core/sonymediasession.cpp)
+    target_compile_definitions(indi_test_camera PRIVATE ASTROSONY_INDI_FIXTURE CR_SDK_EXPORTS)
+    target_include_directories(indi_test_camera PUBLIC ../src PRIVATE "${_sony_headers}")
+    target_link_libraries(indi_test_camera PUBLIC Qt6::Gui)
+    astrosony_indi(indi_test_driver indi_test_camera)
+    add_executable(test_indi test_indi.cpp)
+    target_link_libraries(test_indi PRIVATE Qt6::Test Qt6::Network ${CFITSIO} ${LIBRAW})
+    add_test(NAME indi_transport COMMAND test_indi)
+    set_tests_properties(indi_transport PROPERTIES TIMEOUT 90)
+    set_tests_properties(indi_transport sonycamera_fake sonyproperties_fake sonywindow_fake
+                         PROPERTIES RESOURCE_LOCK sony_fake_usb)
+endif()

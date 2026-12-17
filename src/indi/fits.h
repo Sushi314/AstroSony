@@ -1,0 +1,30 @@
+#pragma once
+
+#include <QByteArray>
+#include <QString>
+
+namespace AstroSony::Indi {
+
+// ILCE-7M4 full-frame profile. LibRaw active area differs from Sony's JPEG.
+// Approximate square pitch from Sony's 35.9 mm / 7008 specification.
+constexpr double pitch = 5.12;
+constexpr int rawWidth = 7028, rawHeight = 4688;
+constexpr int jpegWidth = 7008, jpegHeight = 4672;
+
+struct Exposure {
+    QString path;
+    qint64 startUtcMs = 0;
+    double seconds = 0;
+    int iso = 0;
+    bool raw = true;
+    QString type;
+};
+
+struct Image {
+    QByteArray fits;
+    QString error;
+};
+
+Image encode(const Exposure &exposure);
+
+} // namespace AstroSony::Indi

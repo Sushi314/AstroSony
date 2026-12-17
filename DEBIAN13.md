@@ -1,6 +1,6 @@
 # Debian 13 development
 
-The Sony SDK-enabled Release build and its 13 automated suites passed on Debian 13 x86-64 under WSL2 with Qt 6.8.2. The bundled package installed in a clean minimal Debian root under WSL; its executable started as a non-root user and the included Sony monitoring and transport libraries loaded. A subsequent version upgraded successfully and preserved disposable test settings and an image file. A fake-Sony workspace was previously reviewed under WSLg. Native Debian, an application-menu launch and Linux camera hardware remain unverified. Sony's SDK 2.02 reference lists Ubuntu 22.04 and 24.04 as its checked Linux x86-64 environments; it does not list Debian 13 amd64.
+The owner reports successful native Astroberry testing of v0.1.0. The v0.2.0 development build adds [AstroSony for Ekos](docs/INDI.md) to the same Debian package. See [testing](TESTING.md) for the Debian 13 WSL2 results and pending native INDI checks. Sony's SDK 2.02 reference lists Ubuntu 22.04 and 24.04 as checked Linux x86-64 environments. It does not list Debian 13 amd64.
 
 ## Install AstroSony
 
@@ -28,7 +28,7 @@ The following setup is for **building AstroSony**, not for installing a `.deb`. 
 
 ```sh
 sudo apt update
-sudo apt install build-essential cmake ninja-build git qt6-base-dev qt6-base-dev-tools libgl-dev libusb-1.0-0 usbutils unzip
+sudo apt install build-essential cmake ninja-build git qt6-base-dev qt6-base-dev-tools libgl-dev libusb-1.0-0 usbutils unzip libindi-dev indi-bin libraw-dev libcfitsio-dev
 ```
 
 Debian's [qt6-base-dev package](https://packages.debian.org/trixie/qt6-base-dev) is based on Qt 6.8.2. Sony's Linux SDK is separately licensed; obtain its Linux x86-64 package from [Sony's Camera Remote SDK page](https://support.d-imaging.sony.co.jp/app/sdk/en/index.html) under Sony's terms and retain the supplied license information. Keep the SDK distribution directory, including `SimpleCli.zip` and `SourceCodeOfOpenSourceSoftware`, outside the Git repository. The build script extracts the sample archive automatically into its build directory. Do not use the Windows SDK DLLs on Linux or commit proprietary SDK files.

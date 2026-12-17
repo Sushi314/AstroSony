@@ -1,4 +1,5 @@
 #include "sonycamera.h"
+#include "sonylease.h"
 #include "sonypropertyvalues.h"
 #include "sonymediasession.h"
 
@@ -141,6 +142,8 @@ public:
         });
         connect(media_, &SonyMediaSession::capturedImageReady, this, &SonyWorker::capturedImage);
         connect(media_, &SonyMediaSession::fileTransferred, this, &SonyWorker::fileTransferred);
+        connect(media_, &SonyMediaSession::verifiedTransfer, this, &SonyWorker::verifiedTransfer);
+        connect(media_, &SonyMediaSession::shutterRequested, this, &SonyWorker::shutterRequested);
         connect(media_, &SonyMediaSession::captureStateChanged, this, &SonyWorker::captureStateChanged);
         connect(media_, &SonyMediaSession::captureStateChanged, this, [this](bool pending, const QString &) { capturePending_ = pending; });
         connect(media_, &SonyMediaSession::captureOutcome, this, &SonyWorker::captureOutcome);
@@ -196,6 +199,7 @@ public:
         if (wasRetrying) emit reconnectionChanged(false);
         if (state_ == State::Waiting) {
             timer_->stop();
+            lease_.release();
             transition(State::Idle);
             emit statusChanged(QStringLiteral("Reconnection cancelled."));
             emit operationBusyChanged(false);
@@ -323,7 +327,8 @@ public:
     }
     void stopLiveView() { wantsLiveView_ = false; qualityRetryTimer_->stop(); media_->stopLiveView(); }
     void acknowledgeLiveViewFrame() { media_->acknowledgeFrame(); }
-    void captureToDirectory(const QString &directory, int bulbSeconds, CaptureFrameType frameType)
+    void captureToDirectory(const QString &directory, int bulbSeconds, CaptureFrameType frameType,
+                            const QString &requiredShutter = {}, const QString &requiredFormat = {})
     {
         const auto reject = [this](const QString &message) { emit errorOccurred(message); emit captureOutcome(false); };
         if (capturePending_) {
@@ -334,6 +339,17 @@ public:
         // Settings can be changed on the camera itself without a timely callback.
         // Read immediately before capture so safety checks do not use stale values.
         if (state_ == State::Connected && handle_ && pendingProperty_.isEmpty()) refreshProperties();
+        const bool handOff = !requiredShutter.isNull();
+        if (handOff && (!hostTransferEnabled_ || temporaryOnly_ || !destinationKnown_ ||
+                        !shutterKnown_ || shutterValue_ != requiredShutter || !fileTypeKnown_ ||
+                        SonyPropertyValues::format(PropertyKind::FileType, fileType_) != requiredFormat ||
+                        (requiredFormat != "RAW" && requiredFormat != "JPEG") ||
+                        (exposureKnown_ && exposure_ != SCRSDK::CrExposure_M_Manual) ||
+                        (driveKnown_ && drive_ != SCRSDK::CrDrive_Single) ||
+                        (intervalKnown_ && interval_ != SCRSDK::CrIntervalRecMode_OFF))) {
+            reject(QStringLiteral("Capture settings changed or unavailable. Check Manual mode, shutter, RAW/JPEG, single drive and PC transfer."));
+            return;
+        }
         // An already camera-only configured device can be encountered on
         // connection. Switch it to dual recording and wait for readback before
         // issuing any shutter command.
@@ -406,7 +422,7 @@ public:
                 if (!longExposureNrKnown_)
                     emit diagnosticMessage(QStringLiteral("Long-exposure noise reduction status unavailable; check the camera menu. If enabled, transfer may be delayed."));
             }
-            media_->capture(handle_, directory, expected, shutterBulb_ ? qint64(bulbSeconds) * 1000 : shutterExposureMs_, shutterBulb_, temporaryOnly_, cardRequired_, frameType);
+            media_->capture(handle_, directory, expected, shutterBulb_ ? qint64(bulbSeconds) * 1000 : shutterExposureMs_, shutterBulb_, temporaryOnly_, cardRequired_, frameType, handOff);
         }
     }
     void cancelExposure() {
@@ -426,6 +442,8 @@ signals:
     void liveViewFrame(const QImage &image);
     void capturedImage(const QImage &image, const QString &filename);
     void fileTransferred(const QString &filename);
+    void verifiedTransfer(const QString &filename);
+    void shutterRequested(qint64 utcMs);
     void captureStateChanged(bool pending, const QString &message);
     void captureOutcome(bool success);
     void exposureProgress(qint64 elapsedMs, qint64 remainingMs);
@@ -480,6 +498,7 @@ private:
                 if (p.GetCode() == SCRSDK::CrDeviceProperty_ShutterSpeed) {
                     const auto raw = p.GetCurrentValue();
                     shutterBulb_ = raw == 0;
+                    shutterValue_ = SonyPropertyValues::format(PropertyKind::Shutter, raw);
                     shutterKnown_ = raw <= 0xffffffffu && raw != 0xffffffffu &&
                                     (shutterBulb_ || ((raw >> 16) != 0 && (raw & 0xffffu) != 0));
                     if (shutterKnown_ && !shutterBulb_) {
@@ -714,6 +733,14 @@ private:
             emit statusChanged(QStringLiteral("Sony camera unavailable or its identifier is ambiguous."));
             return;
         }
+        const QString conflict = lease_.acquire(target_);
+        if (!conflict.isEmpty()) {
+            target_.clear();
+            emit errorOccurred(conflict);
+            emit operationBusyChanged(false);
+            emit statusChanged(conflict);
+            return;
+        }
         model_ = sonyString(info->GetModel()).trimmed();
         cancelPending_ = false;
         auto cb = std::make_unique<Callback>(this, ++generation_);
@@ -764,6 +791,7 @@ private:
     void afterAttempt()
     {
         const bool connectionFailed = state_ == State::Connecting || state_ == State::StalledConnecting;
+        if (!retrying_) lease_.release();
         transition(State::Idle);
         if (shuttingDown_) finishShutdown();
         else if (retrying_) scheduleRetry();
@@ -893,6 +921,7 @@ private:
     std::vector<std::unique_ptr<Callback>> callbacks_;
     Callback *activeCallback_ = nullptr;
     quint64 generation_ = 0;
+    SonyLease lease_;
     QString target_;
     State state_ = State::Idle;
     bool initialized_ = false;
@@ -915,6 +944,7 @@ private:
     bool exposureKnown_ = false, shutterTypeKnown_ = false, driveKnown_ = false, longExposureNrKnown_ = false, silentKnown_ = false, intervalKnown_ = false;
     quint64 exposure_ = 0, shutterType_ = 0, drive_ = 0, silent_ = 0, interval_ = 0;
     qint64 shutterExposureMs_ = 0;
+    QString shutterValue_;
     bool hostTransferEnabled_ = false;
     bool destinationKnown_ = false, cardRequired_ = false;
     bool temporaryOnly_ = false, pendingTemporaryOnly_ = false;
@@ -951,6 +981,8 @@ SonyCamera::SonyCamera(QObject *parent, int retryMs, int connectionTimeoutMs, in
     connect(worker_, &SonyWorker::liveViewFrame, this, &SonyCamera::liveViewFrame);
     connect(worker_, &SonyWorker::capturedImage, this, &SonyCamera::capturedImage);
     connect(worker_, &SonyWorker::fileTransferred, this, &SonyCamera::fileTransferred);
+    connect(worker_, &SonyWorker::verifiedTransfer, this, &SonyCamera::verifiedTransfer);
+    connect(worker_, &SonyWorker::shutterRequested, this, &SonyCamera::shutterRequested);
     connect(worker_, &SonyWorker::captureStateChanged, this, &SonyCamera::captureStateChanged);
     connect(worker_, &SonyWorker::captureOutcome, this, &SonyCamera::captureOutcome);
     connect(worker_, &SonyWorker::exposureProgress, this, &SonyCamera::exposureProgress);
@@ -981,7 +1013,14 @@ void SonyCamera::startLiveView() { QMetaObject::invokeMethod(worker_, &SonyWorke
 void SonyCamera::stopLiveView() { QMetaObject::invokeMethod(worker_, &SonyWorker::stopLiveView, Qt::QueuedConnection); }
 void SonyCamera::acknowledgeLiveViewFrame() { QMetaObject::invokeMethod(worker_, &SonyWorker::acknowledgeLiveViewFrame, Qt::QueuedConnection); }
 void SonyCamera::captureToDirectory(const QString &directory, int bulbSeconds, CaptureFrameType frameType) { QMetaObject::invokeMethod(worker_, [worker = worker_, directory, bulbSeconds, frameType] { worker->captureToDirectory(directory, bulbSeconds, frameType); }, Qt::QueuedConnection); }
-void SonyCamera::capture(int) { emit errorOccurred(QStringLiteral("Sony capture is not available in this discovery milestone.")); }
+void SonyCamera::captureForClient(const QString &shutter, const QString &format, int bulbSeconds)
+{
+    QMetaObject::invokeMethod(worker_, [worker = worker_, shutter, format, bulbSeconds] {
+        if (shutter.isEmpty()) { emit worker->captureOutcome(false); return; }
+        worker->captureToDirectory({}, bulbSeconds, CaptureFrameType::Light, shutter, format);
+    }, Qt::QueuedConnection);
+}
+void SonyCamera::capture(int) { emit errorOccurred(QStringLiteral("Use a capture directory or a transfer client for Sony exposures.")); }
 void SonyCamera::cancelCapture() { QMetaObject::invokeMethod(worker_, &SonyWorker::cancelExposure, Qt::QueuedConnection); }
 } // namespace AstroSony
 

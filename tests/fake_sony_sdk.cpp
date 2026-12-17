@@ -11,6 +11,15 @@
 #include <mutex>
 #include <thread>
 #include <vector>
+#ifdef ASTROSONY_INDI_FIXTURE
+#include <QFile>
+#include <QImage>
+extern "C" void FakePropertyReset();
+extern "C" void FakeSwitchProperties(int, int);
+extern "C" void FakeStorage(int, int, int);
+extern "C" void FakePropertyBulbPrerequisites(int, int, int, int);
+static QByteArray saveFolder;
+#endif
 
 namespace {
 std::mutex lock;
@@ -179,7 +188,10 @@ CrError GetLiveViewImage(CrDeviceHandle, CrImageDataBlock *image) {
     std::memcpy(image->GetImageData(), mediaImage.data(), mediaImage.size());
     return CrError_None;
 }
-CrError SetSaveInfo(CrDeviceHandle, CrChar *, CrChar *prefix, CrInt32 number) {
+CrError SetSaveInfo(CrDeviceHandle, CrChar *folder, CrChar *prefix, CrInt32 number) {
+#ifdef ASTROSONY_INDI_FIXTURE
+    saveFolder = folder;
+#endif
     mediaSaveNumber = number;
     mediaSaveAutomaticPrefix = prefix && *prefix == 0;
     ++mediaSave; return mediaError;
@@ -192,12 +204,31 @@ CrError SendCommand(CrDeviceHandle, CrInt32u command, CrCommandParam param) {
         if (mediaDownError) return mediaDownError;
     }
     if (param == CrCommandParam_Up) { ++mediaUp; if (mediaUpError) return mediaUpError; }
+#ifdef ASTROSONY_INDI_FIXTURE
+    if (param == CrCommandParam_Up) {
+        const auto arw = qgetenv("ASTROSONY_TEST_ARW");
+        auto path = saveFolder + (arw.isEmpty() ? "/DSC01234.JPG" : "/DSC01234.ARW");
+        if (arw.isEmpty()) {
+            QImage frame(7008, 4672, QImage::Format_RGB888);
+            frame.fill(Qt::white);
+            if (!frame.save(QString::fromUtf8(path))) return CrError_Generic_Unknown;
+        } else if (!QFile::copy(QString::fromUtf8(arw), QString::fromUtf8(path))) return CrError_Generic_Unknown;
+        callback->OnCompleteDownload(path.data());
+    }
+#endif
     return mediaError;
 }
 // The SDK header exports an unrelated inline helper that refers to this
 // function. The lifecycle test never calls it.
 CrError Set2byte_CharBuffer(CrInt8u **, const char *) { return CrError_Generic_Unknown; }
 bool Init(CrInt32u) {
+#ifdef ASTROSONY_INDI_FIXTURE
+    FakePropertyReset();
+    FakeA7IVModel(true);
+    FakeSwitchProperties(1, 2);
+    FakeStorage(2, 1, 7);
+    FakePropertyBulbPrerequisites(1, 2, 1, 1);
+#endif
     calls.fetch_or(1);
     std::lock_guard<std::mutex> guard(lock); initThread = std::this_thread::get_id();
     return !initFails;
@@ -216,9 +247,19 @@ CrError Connect(ICrCameraObjectInfo *, IDeviceCallback *cb, CrDeviceHandle *hand
     if (connectFails) { ++connectCount; calls.fetch_or(4); return CrError_Generic_Unknown; }
     terminalCallback = false;
     { std::lock_guard<std::mutex> guard(lock); callback = cb; }
-    *handle = 1; calls.fetch_or(4); ++connectCount; return CrError_None;
+    *handle = 1; calls.fetch_or(4); ++connectCount;
+#ifdef ASTROSONY_INDI_FIXTURE
+    FakeConnected();
+#endif
+    return CrError_None;
 }
-CrError Disconnect(CrDeviceHandle) { ++disconnectCount; calls.fetch_or(8); return CrError_None; }
+CrError Disconnect(CrDeviceHandle) {
+    ++disconnectCount; calls.fetch_or(8);
+#ifdef ASTROSONY_INDI_FIXTURE
+    FakeDisconnected();
+#endif
+    return CrError_None;
+}
 CrError ReleaseDevice(CrDeviceHandle) {
     ++releaseCount;
     // Bit 256 records cleanup before an SDK terminal callback. Connection

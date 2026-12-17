@@ -77,6 +77,11 @@ CrError GetDeviceProperties(CrDeviceHandle, CrDeviceProperty **properties, CrInt
     auto &shutter = (*properties)[1];
     shutter.SetCode(CrDeviceProperty_ShutterSpeed); shutter.SetValueType(CrDataType_UInt32);
     shutter.SetCurrentValue(shutterValue);
+#ifdef ASTROSONY_INDI_FIXTURE
+    CrInt32u speeds[] = {(1u << 16) | 125u, (1u << 16) | 8u, 0};
+    shutter.SetValueSize(sizeof speeds);
+    shutter.SetValues(reinterpret_cast<CrInt8u *>(speeds));
+#endif
     auto &destination = (*properties)[2];
     destination.SetCode(CrDeviceProperty_StillImageStoreDestination); destination.SetValueType(CrDataType_UInt16);
     destination.SetCurrentValue(storageValue);
@@ -178,6 +183,9 @@ CrError SetDeviceProperty(CrDeviceHandle, CrDeviceProperty *property)
     ++writes;
     if (property->GetCode() == CrDeviceProperty_S1) { s1Value = static_cast<int>(property->GetCurrentValue()); ++s1Writes; }
     if (property->GetCode() == CrDeviceProperty_IsoSensitivity && accept) iso = property->GetCurrentValue();
+#ifdef ASTROSONY_INDI_FIXTURE
+    if (property->GetCode() == CrDeviceProperty_ShutterSpeed) shutterValue = property->GetCurrentValue();
+#endif
     if (property->GetCode() == CrDeviceProperty_StillImageStoreDestination && accept) storageValue = static_cast<int>(property->GetCurrentValue());
     if (property->GetCode() == CrDeviceProperty_LiveView_Image_Quality && accept) qualityValue = static_cast<int>(property->GetCurrentValue());
     if (property->GetCode() == CrDeviceProperty_FocusMode && accept && switchWritable) focusMode = static_cast<int>(property->GetCurrentValue());

@@ -32,7 +32,7 @@ public:
     void capture(SCRSDK::CrDeviceHandle handle, const QString &directory,
                  const QStringList &expectedExtensions = {}, qint64 exposureDurationMs = 0,
                  bool bulb = false, bool cameraOnly = false, bool cardRequired = false,
-                 CaptureFrameType frameType = CaptureFrameType::Light);
+                 CaptureFrameType frameType = CaptureFrameType::Light, bool handOff = false);
     void cameraCaptureCompleted();
     void cameraStorageError();
     void cancelCapture();
@@ -43,6 +43,8 @@ signals:
     void frameReady(const QImage &image);
     void capturedImageReady(const QImage &image, const QString &filename);
     void fileTransferred(const QString &filename);
+    void verifiedTransfer(const QString &filename);
+    void shutterRequested(qint64 utcMs);
     void captureStateChanged(bool pending, const QString &message);
     // Emitted once per accepted capture before its pending state is cleared.
     // False also covers unknown results; callers must never retry automatically.
@@ -99,6 +101,7 @@ private:
     bool captureUncertain_ = false;
     bool bulbCapture_ = false;
     bool cameraOnly_ = false;
+    bool handOff_ = false;
     bool cardRequired_ = false;
     bool cardCaptured_ = false;
     bool cardReady_ = false;

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The v0.2.0 Debian development package adds a native AstroSony INDI CCD driver for the Sony A7 IV. Ekos controls acquisition and receives FITS frames. The standalone interface is unchanged.
+
+## v0.1.0 and earlier development
+
 - Added a versioned Debian package that bundles the Sony SDK runtime and transport libraries with supplied notices, without adding proprietary binaries to Git. APT installed it in a clean Debian root; its non-root offscreen launch, library loading and upgrade preserving test user files passed. No separate SDK setup was needed on the target.
 
 - Continued the Debian 13 compatibility branch without changing the approved feature set. The SDK-enabled Release build passed all 13 CTest suites on Debian 13 x86-64 under WSL2; the fake-camera interface was reviewed on Wayland. The Debian package installed and its executable remained running for ten seconds. Desktop-menu launch, USB passthrough, Linux camera behavior and native Debian hardware remain unverified; the package excludes Sony SDK libraries. Sony's Linux sample compiled, but its execution was blocked by automatic approval review because it may configure a device. Earlier Windows Debug and Release builds each passed 13/13 suites; simulator-only Debug passed 9/9.

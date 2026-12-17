@@ -4,14 +4,16 @@ AstroSony is an offline native camera-control and astronomical image acquisition
 
 ![AstroSony dark camera-control workspace](docs/screenshots/astrosony-wslg.png)
 
-The v0.1.0 release is the first verified Windows/Linux source milestone. Physical A7 IV testing verified connection, property changes, MF and AF-C capture, live view, standard and timed BULB acquisition, RAW transfer, sequences, storage modes and USB reconnection on Windows. Automated simulator and fake-SDK tests cover the portable behavior. Linux compilation, package installation and non-root runtime loading were verified under Debian 13 WSL2; Linux camera hardware and native desktop-menu behavior remain separate tests.
+The stable v0.1.0 baseline was tested by the owner on Windows and native Astroberry. Physical A7 IV testing on Windows covered connection, property changes, MF and AF-C capture, live view, standard and timed BULB acquisition, RAW transfer, sequences, storage modes and USB reconnection.
+
+This v0.2.0 development branch adds [AstroSony for Ekos](docs/INDI.md) to the Debian package. Its independent INDI CCD driver uses the same Sony backend. Native Astroberry INDI capture and a real plate solve still need verification.
 
 ## Build
 
-For Debian 13 or Astroberry amd64, install the versioned package with one command:
+For Debian 13 or Astroberry amd64, replace `VERSION` with the build timestamp from the package filename and install with APT.
 
 ```sh
-sudo apt install ./astrosony_0.1.0+20261214001858196577118_amd64.deb
+sudo apt install ./astrosony_0.2.0+VERSION_amd64.deb
 ```
 
 The package bundles the permitted Sony runtime and notices; no SDK, Qt, development tools, environment variables or separate installer are required on the target. See [DEBIAN13](DEBIAN13.md) for package and USB details. Windows users can use the deployed [AstroSony executable](build/Release/AstroSony.exe) or the project launcher after installing the Windows runtime prerequisites.
@@ -28,7 +30,7 @@ ctest --test-dir build -C Release --output-on-failure
 
 The development prompt discovers the latest installed Qt 6 MSVC 2022 x64 kit under `C:/Qt` by default; it does not store its path in shared source. Alternatively, configure from an x64 developer prompt with `-DCMAKE_PREFIX_PATH="C:/path/to/Qt/6.x.x/msvc2022_64"`. On Windows, the build runs the selected kit's `windeployqt` and places Qt runtime files beside each executable. The user reported successful deployment, and the earlier launcher was verified with Qt absent from PATH. The current hardware-test Release is `build/Release/AstroSony.exe`; the launcher uses it when available, with `build-hardware/Release/AstroSony.exe` as a fallback. The MSVC runtime is also required. See [DEPENDENCIES](DEPENDENCIES.md) and [TESTING](TESTING.md) for details.
 
-Supported ARW images are displayed through their embedded JPEG previews. Full sensor decoding and FITS conversion are outside the current application scope. Original transferred files remain unchanged.
+The standalone viewer uses embedded JPEG previews. Only the INDI driver decodes sensor data and sends FITS images. Original files remain unchanged.
 
 ## Sony SDK and hardware test
 

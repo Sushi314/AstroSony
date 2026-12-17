@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<driversList>
+  <devGroup group="CCDs">
+    <device label="AstroSony" manufacturer="Sony">
+      <driver name="AstroSony">indi_astrosony</driver>
+      <version>0.2</version>
+    </device>
+  </devGroup>
+</driversList>

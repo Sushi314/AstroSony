@@ -23,8 +23,10 @@ if(NOT EXISTS "${ASTROSONY_SONY_SDK_ROOT}/README.md")
     message(FATAL_ERROR "Sony SimpleCli README.md with third-party notices is missing")
 endif()
 
-set_target_properties(AstroSony astrosony_hardware_test PROPERTIES INSTALL_RPATH "$ORIGIN")
-install(TARGETS AstroSony astrosony_hardware_test RUNTIME DESTINATION lib/astrosony)
+set_target_properties(AstroSony astrosony_hardware_test indi_astrosony PROPERTIES INSTALL_RPATH "$ORIGIN")
+install(TARGETS AstroSony astrosony_hardware_test indi_astrosony RUNTIME DESTINATION lib/astrosony)
+install(PROGRAMS packaging/debian/indi_astrosony.sh DESTINATION bin RENAME indi_astrosony)
+install(FILES packaging/debian/indi_astrosony.xml DESTINATION share/indi)
 install(DIRECTORY "${_sony_runtime}/" DESTINATION lib/astrosony
         FILES_MATCHING PATTERN "*.so*")
 install(FILES "${ASTROSONY_SONY_SDK_ROOT}/README.md"
@@ -49,6 +51,7 @@ set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Sony camera control and astronomical acqu
 set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")
 set(CPACK_DEBIAN_PACKAGE_ARCHITECTURE amd64)
 set(CPACK_DEBIAN_PACKAGE_DEPENDS "libc6 (>= 2.41), libgcc-s1, libstdc++6, libqt6core6t64 (>= 6.8.2), libqt6gui6 (>= 6.8.2), libqt6widgets6 (>= 6.8.2), libxml2, libudev1, libcrypt1, udev")
+string(APPEND CPACK_DEBIAN_PACKAGE_DEPENDS ", indi-bin, libindidriver1 (>= 1.9.9), libraw23t64, libcfitsio10t64, libqt6concurrent6 (>= 6.8.2)")
 set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
 file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/debian-control")
 configure_file("${CMAKE_SOURCE_DIR}/packaging/debian/postinst" "${CMAKE_BINARY_DIR}/debian-control/postinst" COPYONLY)
@@ -63,6 +66,6 @@ include(CPack)
 add_custom_target(astrosony_debian_package ALL
     COMMAND "${CMAKE_CPACK_COMMAND}" --config "${CMAKE_BINARY_DIR}/CPackConfig.cmake"
     WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
-    DEPENDS AstroSony astrosony_hardware_test
+    DEPENDS AstroSony astrosony_hardware_test indi_astrosony
     COMMENT "Building complete Debian package"
     VERBATIM)

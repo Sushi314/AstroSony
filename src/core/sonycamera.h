@@ -28,6 +28,9 @@ public:
     void stopLiveView();
     void acknowledgeLiveViewFrame();
     void captureToDirectory(const QString &directory, int bulbSeconds = 0, CaptureFrameType frameType = CaptureFrameType::Light);
+    // One client-owned temporary original. Require exact readback immediately
+    // before capture and never apply the standalone camera-only deletion policy.
+    void captureForClient(const QString &shutter, const QString &format, int bulbSeconds);
     // Begin asynchronous teardown before destroying this backend. Do not close
     // the application until shutdownFinished is emitted.
     void beginShutdown();
@@ -45,6 +48,8 @@ signals:
     void liveViewFrame(const QImage &image);
     void capturedImage(const QImage &image, const QString &filename);
     void fileTransferred(const QString &filename);
+    void verifiedTransfer(const QString &filename);
+    void shutterRequested(qint64 utcMs);
     void captureStateChanged(bool pending, const QString &message);
     void captureOutcome(bool success);
     void exposureProgress(qint64 elapsedMs, qint64 remainingMs);

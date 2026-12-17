@@ -1,5 +1,15 @@
 # Testing
 
+## v0.2.0 INDI development
+
+The Debian 13 amd64 WSL2 Release build used Qt 6.8.2, INDI 1.9.9, LibRaw 0.21.4 and CFITSIO 4.6.2. CTest passed **14/14 in 43.52 s**. The INDI test starts a real local indiserver and a test-only driver linked to the fake SDK. It checks discovery, properties, exclusive access, ISO, format, unsupported exposure rejection, host transfer from card-only settings, standard and timed BULB requests, abort, disconnect, reconnect, cleanup and FITS delivery. It never opens a physical camera.
+
+From the Release build directory run `ctest -R indi_transport --output-on-failure`. The default fixture uses a generated JPEG. For a separate read-only check set `ASTROSONY_TEST_ARW` to the absolute path of a full-size 1/8 s ILCE-7M4 ARW and run the same test. A previously captured file passed the latter check. Every active pixel read back from the received FITS matched LibRaw. This is file replay through the fake SDK.
+
+APT installed the package and upgraded it in a clean Debian 13 root without a separately installed SDK. In a private PID namespace with procfs, a non-root indiserver launched the installed production driver, indi_getprop reported CCD interface 2 and disconnected status, and the standalone application ran offscreen. The bare chroot without procfs could not resolve the executable-relative Sony library path. No USB bus was available for this run. Native Ekos profile discovery, live camera control, cancellation, USB recovery and a real solve remain [Astroberry checks](docs/INDI.md).
+
+## Earlier standalone verification
+
 The bundled-runtime package was installed through APT in a clean Debian 13 minimal root under WSL2, with no SDK or Qt preinstalled. It started offscreen as a non-root user with no library-path environment setup. A separate loader probe loaded Sony's monitoring, USB and IP libraries. A second versioned package upgraded successfully and preserved disposable test settings and a capture file. This did not test the desktop application menu, udev access, or physical camera hardware.
 
 On Debian 13 x86-64 under WSL2, the Sony SDK 2.02-enabled Release build succeeded with GCC 14.2 and Qt 6.8.2. CTest passed **13/13** (57.80 s), using the simulator and fake SDK where applicable. The package installed, and its executable started via WSLg with the Sony runtime installed separately. A fake-Sony interface was reviewed at 1366 × 768 through WSLg. Sony's official `connect` sample compiled but was not run; USB passthrough and Linux physical-camera operation were not verified. The package's desktop-menu entry and native Debian behavior remain unverified. On Windows, the final SDK-enabled Release rebuild succeeded and CTest passed **13/13** (56.22 s). No physical captures were made in this milestone.
