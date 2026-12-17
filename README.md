@@ -1,10 +1,20 @@
 # AstroSony
 
-AstroSony is an offline native camera-control and astronomical image acquisition application in early development. Its primary hardware target is the Sony A7 IV. The C++20 and Qt 6 Widgets application includes a clearly identified simulator and an optional Sony SDK backend. The user reports successful A7 IV connection, ISO and shutter adjustments, date-based capture and original ARW transfers, three-frame Light, Dark and Flat sequences, and automatic USB reconnection. A subsequent user-operated 31-second externally timed BULB acquisition transferred the original ARW successfully. A supervised 27-capture hardware session tested the current temporary-transfer workflow, storage modes, naming and short BULB sequences. SDK command intervals and camera events do not independently verify mechanical shutter timing or individual card files. See [TESTING](TESTING.md) for the exact verification scope.
+AstroSony is an offline native camera-control and astronomical image acquisition application for Sony cameras, with the Sony A7 IV as its primary hardware target. It uses C++20, Qt 6 Widgets and one cross-platform camera backend with a clearly identified simulator. The focused workspace provides photographic exposure controls, live view, manual focus and AF-C operation, RAW/JPEG capture, timed BULB exposures, date-based organization, capture sequences, temporary-transfer synchronization for camera-only mode, recent captures and embedded image previews.
+
+![AstroSony dark camera-control workspace](docs/screenshots/astrosony-wslg.png)
+
+The v0.1.0 release is the first verified Windows/Linux source milestone. Physical A7 IV testing verified connection, property changes, MF and AF-C capture, live view, standard and timed BULB acquisition, RAW transfer, sequences, storage modes and USB reconnection on Windows. Automated simulator and fake-SDK tests cover the portable behavior. Linux compilation, package installation and non-root runtime loading were verified under Debian 13 WSL2; Linux camera hardware and native desktop-menu behavior remain separate tests.
 
 ## Build
 
-For Debian 13 installation and testing, see [DEBIAN13](DEBIAN13.md). The current package is designed for one-command APT installation with the Sony runtime bundled; no SDK setup is required on the destination computer. An earlier SDK-enabled Release build and all 13 automated CTest suites passed on Debian 13 x86-64 under WSL2. Linux camera access and native Debian hardware remain unverified.
+For Debian 13 or Astroberry amd64, install the versioned package with one command:
+
+```sh
+sudo apt install ./astrosony_0.1.0+20261214001858196577118_amd64.deb
+```
+
+The package bundles the permitted Sony runtime and notices; no SDK, Qt, development tools, environment variables or separate installer are required on the target. See [DEBIAN13](DEBIAN13.md) for package and USB details. Windows users can use the deployed [AstroSony executable](build/Release/AstroSony.exe) or the project launcher after installing the Windows runtime prerequisites.
 
 Install a compatible Qt 6 MSVC x64 development kit including Widgets and Test, Visual Studio 2022 C++ tools and CMake. Qt 6.8.2 has been tested on Debian WSL; Windows testing used Qt 6.8.3. On Windows, double-click `AstroSony Developer Command Prompt.bat` to initialize the Visual Studio x64 tools, CMake, CTest and a Qt kit under `C:/Qt`. To select another kit, set `ASTROSONY_QT_ROOT` to its directory before calling `tools/dev-env.cmd` from a Command Prompt. Then run:
 
@@ -22,15 +32,9 @@ Supported ARW images are displayed through their embedded JPEG previews. Full se
 
 ## Sony SDK and hardware test
 
-The Sony backend has been physically tested with the Windows x64 SDK; the Linux SDK build has passed automated tests under WSL2 but has not been tested with a camera. Obtain the SDK under its own terms and extract `SimpleCli.zip` outside tracked source. Configure `ASTROSONY_SONY_SDK_ROOT` to the extracted `SimpleCli` directory, which contains `app/CRSDK` and `external/crsdk`. The local ignored directory `build-sony-sdk` contains the Windows extraction for the current installation. For example, from the developer prompt:
+The Sony backend has been physically tested with the Windows x64 SDK and the Debian package bundles the Linux runtime. Developers building a new package need the locally licensed Linux SDK distribution as described in [DEBIAN13](DEBIAN13.md); SDK binaries remain outside Git. Sony's agreement and the supplied third-party notices govern redistribution.
 
-```bat
-cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DASTROSONY_SONY_SDK_ROOT="%CD%\build-sony-sdk"
-cmake --build build --config Release
-ctest --test-dir build -C Release --output-on-failure
-```
-
-An empty `ASTROSONY_SONY_SDK_ROOT` builds the simulator alone. The SDK-enabled build deploys its locally supplied runtime beside the executable; this does not establish permission to redistribute it. The SDK's documentation states that its Windows USB driver is required. Refer to the driver installation section of the SDK's `RemoteSampleApp_IM_v2.02.00.pdf`; installation has not been verified here.
+For Windows development, an empty `ASTROSONY_SONY_SDK_ROOT` builds the simulator alone. An SDK-enabled build uses the locally licensed Windows SDK and deploys its runtime beside the executable for development; the release package described above is the supported Debian distribution path. The SDK's documentation states that its Windows USB driver is required. Refer to the driver installation section of the SDK's `RemoteSampleApp_IM_v2.02.00.pdf`; installation has not been verified here.
 
 For a user-initiated A7 IV test, use a fully charged battery, a data-capable cable and a memory card with sufficient space:
 
