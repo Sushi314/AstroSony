@@ -23,7 +23,10 @@ if(NOT EXISTS "${ASTROSONY_SONY_SDK_ROOT}/README.md")
     message(FATAL_ERROR "Sony SimpleCli README.md with third-party notices is missing")
 endif()
 
-set_target_properties(AstroSony astrosony_hardware_test indi_astrosony PROPERTIES INSTALL_RPATH "$ORIGIN")
+set_target_properties(AstroSony astrosony_hardware_test PROPERTIES INSTALL_RPATH "$ORIGIN")
+set_target_properties(indi_astrosony PROPERTIES INSTALL_RPATH "$ORIGIN/indi-usb;$ORIGIN")
+install(FILES "$<TARGET_FILE_DIR:indi_astrosony>/indi-usb/libusb-1.0.so.0"
+        DESTINATION lib/astrosony/indi-usb)
 install(TARGETS AstroSony astrosony_hardware_test indi_astrosony RUNTIME DESTINATION lib/astrosony)
 install(PROGRAMS packaging/debian/indi_astrosony.sh DESTINATION bin RENAME indi_astrosony)
 install(FILES packaging/debian/indi_astrosony.xml DESTINATION share/indi)

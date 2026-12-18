@@ -2,6 +2,20 @@
 
 ## v0.2.0 INDI development
 
+### USB discovery crash on Astroberry
+
+The native trace for driver `ab22f984a8e0` ended with `libusb_unref_device` destroying device 6.1 followed by driver EOF. A virtual USB root hub at 6.1 reproduced that sequence with the production SDK. GDB caught SIGSEGV on the Sony worker during `EnumCameraObjects`. Sony's `PTPCameraBrowser::FindUSBDeviceList` called the bundled `libusb_exit` and `usbi_hotplug_exit`, which called the system `libusb_unref_device`. The empty USB bus used in earlier checks never exercised that device cleanup.
+
+The INDI executable now resolves both libusb names to Sony's packaged file. The `indi_usb_linkage` test rejects the prior driver and passes with the corrected one. GDB confirmed cleanup stayed in one library. The same non-root production driver process completed three connection requests against the hub with INDI 2.2.1 and separately with 2.2.5. Ekos 3.8.2 on 2.2.1 reached the expected no-camera alert with the installed package. The hub fixture contains no camera. Physical A7 IV connection and acquisition remain pending.
+
+To reproduce on an isolated Debian test system with no physical camera, install the test tool `umockdev` and run the following from the checkout with the package installed.
+
+```sh
+umockdev-run -d tests/indi-hub.umockdev -- indiserver -v -r 0 indi_astrosony
+```
+
+From a second terminal run `indi_setprop 'AstroSony.CONNECTION.CONNECT=On'` and check the driver log for successful enumeration followed by zero Sony cameras. Repeat without restarting the server. The driver PID should stay the same. For a loader-only check run `cmake -DDRIVER=/usr/lib/astrosony/indi_astrosony -P tests/indi_usb_linkage.cmake`.
+
 ### INDI connection diagnostics
 
 The user verified native standalone A7 IV discovery, connection, shutter adjustment and 1024 × 680 live view. Native INDI connection failed. The supplied server screenshots show property queries and the earlier CCD driver's startup snoops. They contain no connection write or Sony callback result. The precise point of failure on that host remains unknown.

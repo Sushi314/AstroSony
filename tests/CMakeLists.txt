@@ -209,6 +209,8 @@ if(TARGET indi_astrosony)
     add_executable(test_indi test_indi.cpp)
     target_link_libraries(test_indi PRIVATE Qt6::Test Qt6::Network ${CFITSIO} ${LIBRAW})
     add_test(NAME indi_transport COMMAND test_indi)
+    add_test(NAME indi_usb_linkage COMMAND "${CMAKE_COMMAND}"
+        "-DDRIVER=$<TARGET_FILE:indi_astrosony>" -P "${CMAKE_CURRENT_SOURCE_DIR}/indi_usb_linkage.cmake")
     set_tests_properties(indi_transport PROPERTIES TIMEOUT 90)
     if(NOT ASTROSONY_INDI_ROOT STREQUAL "/")
         # Exercise the staged server and its libraries only in this test.

@@ -41,6 +41,8 @@ Use a separate build environment with matching packages, or supply `-DASTROSONY_
 
 CMake checks the header version and library SONAME, then obtains the runtime dependency from the target's package database. Neither variant bundles INDI. Before delivery, check the packaged driver's `readelf -d` output and run `apt-get -s install ./PACKAGE.deb` against the intended target. Confirm that the plan leaves all installed INDI packages unchanged.
 
+Keep the driver's private `indi-usb/libusb-1.0.so.0` symlink to `../CrAdapter/libusb-1.0.so` together with its executable-relative RPATH. This makes the INDI dependency and Sony USB transport use a single libusb instance during enumeration. The link is scoped to this driver. Leave the system USB library and standalone search path untouched. Check relocations and [USB discovery](TESTING.md#usb-discovery-crash-on-astroberry) when updating INDI or the SDK.
+
 From the repository root, use an incremental Release build for routine development. Set the build directory on the native WSL filesystem to avoid building on a mounted Windows drive:
 
 ```sh

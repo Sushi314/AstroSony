@@ -146,6 +146,19 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND ASTROSONY_SONY_SDK_ROOT)
     set_target_properties(indi_astrosony PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/indi")
     astrosony_deploy_sony_linux(indi_astrosony)
     target_link_options(indi_astrosony PRIVATE "LINKER:--disable-new-dtags")
+
+    # INDI needs libusb-1.0.so.0 at startup. Sony later dlopens its own
+    # CrAdapter/libusb-1.0.so. Mixing them lets one free the other's devices
+    # during enumeration. Resolve both names to one inode in this driver only.
+    if(NOT EXISTS "${_sony_runtime}/CrAdapter/libusb-1.0.so")
+        message(FATAL_ERROR "The Sony Linux USB runtime is missing from CrAdapter.")
+    endif()
+    set_property(TARGET indi_astrosony APPEND PROPERTY BUILD_RPATH "$ORIGIN/indi-usb")
+    add_custom_command(TARGET indi_astrosony POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:indi_astrosony>/indi-usb"
+        COMMAND "${CMAKE_COMMAND}" -E create_symlink "../CrAdapter/libusb-1.0.so"
+                "$<TARGET_FILE_DIR:indi_astrosony>/indi-usb/libusb-1.0.so.0"
+        VERBATIM)
 endif()
 
 # Deploy the matching Qt runtime alongside each Windows executable so the
