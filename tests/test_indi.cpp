@@ -122,6 +122,7 @@ private slots:
         QProcess child;
         auto env = QProcessEnvironment::systemEnvironment();
         env.insert("HOME", data.path());
+        env.insert("XDG_STATE_HOME", data.path());
         env.insert("INDIDEV", "AstroSony");
         child.setProcessEnvironment(env);
         child.start(QCoreApplication::applicationDirPath() + "/indi_test_driver");
@@ -144,6 +145,7 @@ private slots:
         auto env = QProcessEnvironment::systemEnvironment();
         env.insert("HOME", data.path());
         env.insert("XDG_DATA_HOME", data.path());
+        env.insert("XDG_STATE_HOME", data.path());
         server.setProcessEnvironment(env);
         server.start("indiserver", {"-r","0","-p",QString::number(number),"-u",data.filePath("indi"),
                                     QCoreApplication::applicationDirPath() + "/indi_test_driver"});
@@ -156,15 +158,33 @@ private slots:
         QVERIFY(socket.state() == QAbstractSocket::ConnectedState);
         send("<getProperties version='1.7'/><enableBLOB device='AstroSony'>Also</enableBLOB>");
         QVERIFY(next("defTextVector", "DRIVER_INFO").contains("DRIVER_INTERFACE"));
+        AstroSony::SonyLease otherProcess;
+        const QString fakeId = "sony-usb:002a:00000000:010203";
+        QVERIFY(otherProcess.acquire(fakeId).isEmpty());
         select("CONNECTION", "CONNECT");
+        QVERIFY(next("setSwitchVector", "CONNECTION", "Alert").contains("already in use"));
+        otherProcess.release();
+        select("CONNECTION", "CONNECT");
+        QVERIFY(next("setSwitchVector", "CONNECTION", "Busy").contains("Searching"));
+        QVERIFY(next("setSwitchVector", "CONNECTION", "Busy").contains("Connecting"));
         QVERIFY(!next("setSwitchVector", "CONNECTION", "Ok").isEmpty());
         QVERIFY(next("defNumberVector", "CCD_EXPOSURE").contains("CCD_EXPOSURE_VALUE"));
         QVERIFY(next("defSwitchVector", "CCD_ISO").contains("1600"));
         QVERIFY(next("defSwitchVector", "CCD_CAPTURE_FORMAT").contains("RAW"));
         QVERIFY(next("defNumberVector", "CCD_INFO").contains("7028"));
         QVERIFY(next("defTextVector", "CCD_CFA").contains("RGGB"));
-        AstroSony::SonyLease otherProcess;
-        const QString fakeId = "sony-usb:002a:00000000:010203";
+        QFile trace(data.filePath("indi_astrosony/driver.log"));
+        QVERIFY(trace.open(QIODevice::ReadOnly));
+        const auto log = trace.readAll();
+        qsizetype cursor = 0;
+        for (const auto *step : {"CONNECTION request CONNECT", "Sony Init() returned true",
+                                 "Sony EnumCameraObjects() returned CrError_None", "already in use",
+                                 "CONNECTION request CONNECT", "Sony Connect() returned CrError_None",
+                                 "Sony OnConnected:", "CONNECTION Ok CONNECT=On", "Sony GetDeviceProperties()"}) {
+            cursor = log.indexOf(step, cursor);
+            QVERIFY2(cursor >= 0, log.constData());
+            ++cursor;
+        }
         QVERIFY(otherProcess.acquire(fakeId).contains("already in use"));
         expose("0.2");
         QVERIFY(!next("setNumberVector", "CCD_EXPOSURE", "Alert").isEmpty());

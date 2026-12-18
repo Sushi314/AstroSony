@@ -6,10 +6,14 @@
 #include "core/sonycamera.h"
 #include "fits.h"
 #include <QCoreApplication>
+#include <QCryptographicHash>
+#include <QDateTime>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QFile>
 #include <QFileInfo>
 #include <QFutureWatcher>
+#include <QStandardPaths>
 #include <QTimer>
 #include <QtConcurrentRun>
 #include <csignal>
@@ -22,6 +26,53 @@ namespace AstroSony::Indi {
 namespace {
 volatile std::sig_atomic_t stopping = 0;
 void stop(int) { stopping = 1; }
+
+// The driver object is registered before libindidriver enters main(). Create
+// Qt objects only on the first getProperties, in application lifetime order.
+struct QtContext {
+    int argc = 1;
+    char program[16] = "indi_astrosony";
+    char *argv[2] = {program, nullptr};
+    QCoreApplication app{argc, argv};
+    QFutureWatcher<Image> decoding;
+    QTimer deadline, progress, connectionDeadline;
+    QFile log;
+
+    QtContext()
+    {
+        QCoreApplication::setApplicationName("indi_astrosony");
+        const auto dir = QStandardPaths::writableLocation(QStandardPaths::StateLocation);
+        if (!dir.isEmpty() && QDir().mkpath(dir)) log.setFileName(dir + "/driver.log");
+        QFile exe(QCoreApplication::applicationFilePath());
+        QCryptographicHash hash(QCryptographicHash::Sha256);
+        const auto build = exe.open(QIODevice::ReadOnly) && hash.addData(&exe)
+            ? hash.result().toHex().left(12) : QByteArray("unknown");
+        trace(QString("Driver build SHA256=%1 Qt=%2 pid=%3. INDI owns the event loop.")
+              .arg(QString::fromLatin1(build), qVersion()).arg(QCoreApplication::applicationPid()));
+        if (!log.isOpen()) std::fprintf(stderr, "[AstroSony] File logging unavailable. Using stderr.\n");
+    }
+
+    // INDI owns stdout. Flush each diagnostic so the last checkpoint survives
+    // a crash, including when Ekos launches the driver without a terminal.
+    void trace(QString text)
+    {
+        const auto line = (QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)
+            + " [AstroSony] " + text.replace('\n', ' ').replace('\r', ' ') + '\n').toUtf8();
+        std::fwrite(line.constData(), 1, line.size(), stderr);
+        std::fflush(stderr);
+        if (log.fileName().isEmpty()) return;
+        if (log.size() >= 1024 * 1024) {
+            log.close();
+            const auto previous = log.fileName() + ".1";
+            QFile::remove(previous);
+            QFile::rename(log.fileName(), previous);
+        }
+        if (!log.isOpen() && !log.open(QIODevice::WriteOnly | QIODevice::Append,
+                                      QFileDevice::ReadOwner | QFileDevice::WriteOwner)) return;
+        log.write(line);
+        log.flush();
+    }
+};
 
 // libindidriver owns stdin, the event loop and stdout. Dispatch queued Qt
 // callbacks on that same thread. Neither SDK nor decoder threads touch INDI.
@@ -66,7 +117,7 @@ public:
 
     bool initProperties() override
     {
-        app = std::make_unique<QCoreApplication>(argc, argv);
+        qt = std::make_unique<QtContext>();
         // The INDI loop calls exit() on EOF. Destroy our worker and application
         // before Qt's global teardown handlers registered during construction.
         std::atexit([] { driver.reset(); });
@@ -80,6 +131,8 @@ public:
         camera = std::make_unique<SonyCamera>();
         wireCamera();
         const char *dev = getDeviceName();
+        qt->trace(QString("Registered device '%1'. Sony worker created.").arg(dev));
+        QTimer::singleShot(0, camera.get(), [this] { qt->trace("Qt event dispatch active."); });
         bayer[0].fill("CFA_OFFSET_X", "X Offset", "0");
         bayer[1].fill("CFA_OFFSET_Y", "Y Offset", "0");
         bayer[2].fill("CFA_TYPE", "Filter", "RGGB");
@@ -102,7 +155,8 @@ public:
 
     void ISGetProperties(const char *device) override
     {
-        if (!device || !std::strcmp(device, getDefaultName()))
+        const auto *expected = qt ? getDeviceName() : getDefaultName();
+        if (!device || !std::strcmp(device, expected))
             DefaultDevice::ISGetProperties(device);
     }
 
@@ -134,32 +188,43 @@ public:
 
     bool ISNewSwitch(const char *dev, const char *name, ISState *states, char *names[], int n) override
     {
-        if (!dev || std::strcmp(dev, getDeviceName())) return false;
+        if (!camera || !dev || std::strcmp(dev, getDeviceName())) return false;
         const auto key = IUFindOnSwitchName(states, names, n);
-        if (!key) return false;
         const QByteArray property(name);
         if (property == "CONNECTION") {
+            qt->trace(QString("CONNECTION request %1 (online=%2 wanted=%3 searching=%4 retrying=%5 disconnecting=%6)")
+                .arg(key ? key : "no active switch").arg(online).arg(wanted).arg(searching).arg(reconnecting).arg(disconnecting));
+            if (!key || (std::strcmp(key, "CONNECT") && std::strcmp(key, "DISCONNECT"))) {
+                message("Select CONNECT=On or DISCONNECT=On.");
+                return false;
+            }
             if (!std::strcmp(key, "DISCONNECT")) {
                 if (disconnecting) return true;
                 const bool canRestore = online && stage == Idle && pending.isEmpty() &&
                     !restore.isEmpty() && settings.value(destination).value == appliedDestination;
                 wanted = searching = false;
                 disconnecting = true;
-                setConnected(online, IPS_BUSY, "Disconnecting");
+                qt->connectionDeadline.stop();
+                reportConnection(IPS_BUSY, "Disconnecting");
                 if (stage == Capturing) camera->cancelCapture();
                 if (stage != Idle) finish(IPS_IDLE, "Disconnected. Exposure discarded.");
                 if (canRestore) {
                     write(destination, restore);
                 } else camera->disconnectCamera();
-            } else if (!std::strcmp(key, "CONNECT") && !wanted && !online && !disconnecting && pending.isEmpty()) {
+            } else if (awaitingCleanup) {
+                reportConnection(IPS_ALERT, "Still waiting for Sony SDK cleanup. Restart the driver if it remains busy.");
+            } else if (!wanted && !online && !disconnecting && pending.isEmpty()) {
                 wanted = true;
                 searching = true;
-                setConnected(false, IPS_BUSY, "Searching for Sony USB camera");
+                reportConnection(IPS_BUSY, "Searching for Sony USB camera");
+                qt->connectionDeadline.start(25000);
+                qt->trace("Queueing Sony discovery on the SDK worker.");
                 camera->discover();
-            } else if (online && wanted) setConnected(true);
+            } else if (online && wanted) reportConnection(IPS_OK, "Sony ILCE-7M4 already connected");
+            else qt->trace("Connection operation already pending. No duplicate SDK request.");
             return true;
         }
-        if (!online || !wanted) return false;
+        if (!key || !online || !wanted) return false;
         if (property == "CCD_ABORT_EXPOSURE") return AbortExposure();
         if (stage != Idle || !pending.isEmpty()) {
             message("Wait for the current operation to finish.");
@@ -199,15 +264,11 @@ public:
 private:
     enum Stage { Idle, WaitingForSettings, Preparing, Capturing, Encoding, Cancelling };
     Stage stage = Idle;
-    int argc = 1;
-    char program[16] = "indi_astrosony";
-    char *argv[2] = {program, nullptr};
-    std::unique_ptr<QCoreApplication> app;
+    std::unique_ptr<QtContext> qt;
     std::unique_ptr<SonyCamera> camera;
-    QFutureWatcher<Image> decoding;
-    QTimer deadline, progress;
     QElapsedTimer started;
     bool online = false, wanted = false, searching = false, reconnecting = false;
+    bool awaitingCleanup = false;
     bool disconnecting = false, triedDestination = false, triedShutter = false;
     bool geometry = false, rawGeometry = false;
     const QString destination = "physicalStorageDestination";
@@ -223,7 +284,18 @@ private:
     INDI::PropertyText bayer{3};
     Menu iso, format;
 
-    void message(const QString &text) { IDMessage(getDeviceName(), "%s", qPrintable(text)); }
+    void message(const QString &text)
+    {
+        qt->trace(text);
+        IDMessage(getDeviceName(), "%s", qPrintable(text));
+    }
+
+    void reportConnection(IPState state, const QString &reason)
+    {
+        qt->trace(QString("CONNECTION %1 CONNECT=%2. %3")
+            .arg(pstateStr(state), online ? "On" : "Off", reason));
+        setConnected(online, state, qPrintable(reason));
+    }
 
     // Both ABIs support non-owning property views. INDI 2 deprecates the
     // pointer overloads of defineProperty.
@@ -237,24 +309,60 @@ private:
     void wireCamera()
     {
         auto *c = camera.get();
+        // The worker has its own callback timeout. Also cover a blocked SDK
+        // call, where the worker's timer cannot run. Reject late results.
+        qt->connectionDeadline.setSingleShot(true);
+        QObject::connect(&qt->connectionDeadline, &QTimer::timeout, c, [this] {
+            if (!wanted || reconnecting || online) return;
+            const auto phase = searching ? "discovery" : "connection";
+            wanted = searching = false;
+            awaitingCleanup = true;
+            reportConnection(IPS_ALERT, QString("Sony %1 timed out. Waiting for SDK cleanup. Restart the driver if it remains busy.").arg(phase));
+            camera->disconnectCamera();
+        });
+        QObject::connect(c, &SonyCamera::diagnosticMessage, c, [this](const QString &text) {
+            // Keep the first property read, errors and stale callbacks. Routine
+            // successful refreshes can otherwise obscure the connection trace.
+            if (text.startsWith("Sony OnPropertyChanged: CrError_None") && !text.contains("stale")) return;
+            if (!settings.isEmpty() && (text.startsWith("Sony GetDeviceProperties() returned CrError_None")
+                || text.startsWith("Sony ReleaseDeviceProperties() returned CrError_None")
+                || text.startsWith("BULB timer property value:") || text.startsWith("BULB timer property absent; SDK")
+                || text.startsWith("Long-exposure noise reduction property value:"))) return;
+            qt->trace(text);
+        });
+        QObject::connect(c, &SonyCamera::statusChanged, c, [this](const QString &text) { qt->trace(text); });
         QObject::connect(c, &SonyCamera::camerasDiscovered, c, [this](const QList<CameraInfo> &devices) {
+            qt->trace(QString("Discovered %1 Sony USB camera(s).").arg(devices.size()));
+            for (const auto &device : devices) qt->trace("Camera model: " + device.name);
             if (!wanted || !searching) return;
             searching = false;
-            if (devices.size() != 1 || devices.first().simulated || devices.first().name != "ILCE-7M4 (Sony USB)") {
+            if (devices.size() != 1 || devices.first().simulated || devices.first().id.isEmpty() ||
+                devices.first().name.simplified().compare("ILCE-7M4 (Sony USB)", Qt::CaseInsensitive) != 0) {
                 wanted = false;
-                setConnected(false, IPS_ALERT, "Connect exactly one ILCE-7M4 via USB PC Remote. Check permissions and close other camera clients.");
+                qt->connectionDeadline.stop();
+                reportConnection(IPS_ALERT, devices.isEmpty()
+                    ? "No Sony USB camera found. Check PC Remote, USB permissions and other camera clients."
+                    : devices.size() > 1 ? "Several Sony cameras found. Connect only the ILCE-7M4."
+                    : "Expected one physical ILCE-7M4 with a USB identifier. Found " + devices.first().name);
                 return;
             }
+            reportConnection(IPS_BUSY, "Connecting to Sony camera: " + devices.first().name);
             camera->connectCamera(devices.first().id);
         });
-        QObject::connect(c, &SonyCamera::reconnectionChanged, c, [this](bool active) { reconnecting = active; });
+        QObject::connect(c, &SonyCamera::reconnectionChanged, c, [this](bool active) {
+            qt->trace(active ? "Sony reconnection started." : "Sony reconnection ended.");
+            reconnecting = active;
+        });
         QObject::connect(c, &SonyCamera::operationBusyChanged, c, [this](bool busy) {
+            if (!busy) awaitingCleanup = false;
             if (!busy && disconnecting && !online) {
                 disconnecting = false;
-                setConnected(false, IPS_IDLE);
+                reportConnection(IPS_IDLE, "Disconnected");
             }
         });
         QObject::connect(c, &SonyCamera::connectionChanged, c, [this](bool connected) {
+            qt->connectionDeadline.stop();
+            qt->trace(connected ? "Received connectionChanged(true)." : "Received connectionChanged(false).");
             if (connected && !wanted) { camera->disconnectCamera(); return; }
             if (!connected) {
                 if (stage != Idle) finish(IPS_ALERT, "Camera disconnected. Exposure will not restart.");
@@ -263,12 +371,19 @@ private:
                 if (!reconnecting) { wanted = false; restore.clear(); }
             }
             online = connected;
-            setConnected(online, online ? IPS_OK : reconnecting ? IPS_BUSY : IPS_IDLE,
-                         online ? "Sony ILCE-7M4 connected" : reconnecting ? "Waiting for the same camera" : "Disconnected");
+            reportConnection(online ? IPS_OK : reconnecting ? IPS_BUSY : IPS_IDLE,
+                             online ? "Sony ILCE-7M4 connected" : reconnecting ? "Waiting for the same camera" : "Disconnected");
             updateProperties();
+            if (online) qt->trace("Registered exposure and image properties. Waiting for camera readback.");
         });
         QObject::connect(c, &SonyCamera::propertiesChanged, c, [this](const QList<CameraProperty> &properties) {
-            if (!online || properties.isEmpty()) return;
+            if (!online) return;
+            if (properties.isEmpty()) {
+                qt->trace("Empty camera property list received.");
+                return;
+            }
+            const bool first = settings.isEmpty();
+            if (first) qt->trace(QString("Received %1 camera properties. Publishing CCD settings.").arg(properties.size()));
             settings.clear();
             for (const auto &p : properties) settings.insert(p.id, p);
             const bool confirmed = !pending.isEmpty() && settings.value(pending).value == requested;
@@ -282,6 +397,8 @@ private:
             updateMenu(format, "fileType", "CCD_CAPTURE_FORMAT", "Format");
             const auto value = settings.value("fileType").value;
             if (value == "RAW" || value == "JPEG") describeChip(value == "RAW");
+            if (first) qt->trace(QString("CCD settings published. ISO=%1 format=%2 shutter=%3")
+                .arg(settings.value("iso").value, value, settings.value("shutter").value));
             if (confirmed && stage == WaitingForSettings) StartExposure(float(seconds.value));
             else if (confirmed && stage == Preparing) prepare();
         });
@@ -289,22 +406,23 @@ private:
             message(error);
             if (!online && !reconnecting && wanted) {
                 searching = wanted = false;
-                setConnected(false, IPS_ALERT, qPrintable(error));
+                qt->connectionDeadline.stop();
+                reportConnection(IPS_ALERT, error);
             }
             if (!pending.isEmpty()) writeFailed(error);
         });
-        deadline.setSingleShot(true);
-        QObject::connect(&deadline, &QTimer::timeout, c, [this] { writeFailed("Camera setting readback timed out."); });
+        qt->deadline.setSingleShot(true);
+        QObject::connect(&qt->deadline, &QTimer::timeout, c, [this] { writeFailed("Camera setting readback timed out."); });
         QObject::connect(c, &SonyCamera::shutterRequested, c, [this](qint64 stamp) {
             if (stage != Capturing) return;
             frame.startUtcMs = stamp;
             started.start();
-            progress.start(250);
+            qt->progress.start(250);
         });
-        QObject::connect(&progress, &QTimer::timeout, c, [this] {
+        QObject::connect(&qt->progress, &QTimer::timeout, c, [this] {
             seconds.value = std::max(0., frame.seconds - started.elapsed() / 1000.);
             IDSetNumber(&exposure, nullptr);
-            if (seconds.value == 0) progress.stop();
+            if (seconds.value == 0) qt->progress.stop();
         });
         QObject::connect(c, &SonyCamera::verifiedTransfer, c, [this](const QString &path) {
             if (stage == Capturing) frame.path = path;
@@ -316,13 +434,13 @@ private:
                 finish(IPS_ALERT, "No confirmed exposure and transfer. Check camera status.");
                 return;
             }
-            progress.stop();
+            qt->progress.stop();
             stage = Encoding;
-            decoding.setFuture(QtConcurrent::run(encode, frame));
+            qt->decoding.setFuture(QtConcurrent::run(encode, frame));
         });
-        QObject::connect(&decoding, &QFutureWatcher<Image>::finished, c, [this] {
+        QObject::connect(&qt->decoding, &QFutureWatcher<Image>::finished, c, [this] {
             if (stage != Encoding) return;
-            auto result = decoding.future().takeResult();
+            auto result = qt->decoding.future().takeResult();
             if (!result.error.isEmpty()) {
                 finish(IPS_ALERT, result.error + " Original retained at " + frame.path);
                 return;
@@ -431,7 +549,7 @@ private:
 
     void clearWrite()
     {
-        deadline.stop();
+        qt->deadline.stop();
         pending.clear();
     }
 
@@ -439,7 +557,7 @@ private:
     {
         pending = id;
         requested = value;
-        deadline.start(5500);
+        qt->deadline.start(5500);
         camera->setProperty(id, value);
     }
 
@@ -458,7 +576,7 @@ private:
     bool StartExposure(float value)
     {
         if (!std::isfinite(value) || value < float(seconds.min) || value > float(seconds.max) ||
-            decoding.isRunning()) {
+            qt->decoding.isRunning()) {
             finish(IPS_ALERT, "Invalid duration or camera still busy.");
             return false;
         }
@@ -535,7 +653,7 @@ private:
     {
         if (stage == Capturing) {
             stage = Cancelling;
-            progress.stop();
+            qt->progress.stop();
             abortVector.s = IPS_BUSY;
             IDSetSwitch(&abortVector, nullptr);
             camera->cancelCapture();
@@ -545,7 +663,7 @@ private:
 
     void finish(IPState state, const QString &note)
     {
-        progress.stop();
+        qt->progress.stop();
         started.invalidate();
         stage = Idle;
         seconds.value = 0;

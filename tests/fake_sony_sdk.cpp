@@ -14,6 +14,7 @@
 #ifdef ASTROSONY_INDI_FIXTURE
 #include <QFile>
 #include <QImage>
+#include <QTimer>
 extern "C" void FakePropertyReset();
 extern "C" void FakeSwitchProperties(int, int);
 extern "C" void FakeStorage(int, int, int);
@@ -249,7 +250,9 @@ CrError Connect(ICrCameraObjectInfo *, IDeviceCallback *cb, CrDeviceHandle *hand
     { std::lock_guard<std::mutex> guard(lock); callback = cb; }
     *handle = 1; calls.fetch_or(4); ++connectCount;
 #ifdef ASTROSONY_INDI_FIXTURE
-    FakeConnected();
+    // Connect returns before the terminal callback. Exercise the worker
+    // event loop and the INDI dispatch bridge independently of that return.
+    QTimer::singleShot(100, [] { FakeConnected(); });
 #endif
     return CrError_None;
 }

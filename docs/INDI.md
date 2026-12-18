@@ -21,7 +21,25 @@ The Debian 13 amd64 development package includes the independent `indi_astrosony
 
 ## Driver checks
 
-With Ekos stopped, `indiserver -v indi_astrosony` starts a diagnostic server. In another terminal run `indi_getprop 'AstroSony.DRIVER_INFO.*'` to check discovery without connecting the camera. Stop that server before starting Ekos. Registration lives in `/usr/share/indi/indi_astrosony.xml`. If the device is absent, check the profile is local, USB permissions and competing camera applications. See [Debian setup](../DEBIAN13.md).
+Close Ekos and the standalone application. Connect one ILCE-7M4 in USB PC Remote mode. Run `indiserver -v -r 0 indi_astrosony` as your desktop user. This disables driver restarts for this session so the first failure remains visible. In a second terminal request a connection.
+
+```sh
+indi_setprop -v 'AstroSony.CONNECTION.CONNECT=On'
+tail -n 50 -f "${XDG_STATE_HOME:-$HOME/.local/state}/indi_astrosony/driver.log"
+```
+
+The log also works when Ekos starts the driver. It records UTC timestamps, an executable SHA-256 prefix, Qt dispatch, connection commands, Sony SDK results, callback generations, errors and the initial readback. It rotates at 1 MiB with one previous file. The driver also writes diagnostics to stderr. Review paths before sharing.
+
+Expect `CONNECTION request CONNECT`, USB discovery, `Sony Connect()`, `Sony OnConnected`, `CONNECTION Ok CONNECT=On` and `CCD settings published`. The initial switch definition and a successful command submission alone do not establish a connection. If there is no request in the log, check the running driver build and which server the client contacted. A busy-camera alert means another client must release the device first.
+
+After the result, stop tail with Ctrl+C. Check the state and disconnect.
+
+```sh
+indi_getprop 'AstroSony.CONNECTION._STATE' 'AstroSony.CONNECTION.CONNECT'
+indi_setprop 'AstroSony.CONNECTION.DISCONNECT=On'
+```
+
+Wait for disconnection and stop the server before starting Ekos. Registration lives in `/usr/share/indi/indi_astrosony.xml`. See [Debian setup](../DEBIAN13.md) for USB permissions.
 
 If Ekos reports a driver crash, record whether it happened before Connect, during connection or at shutdown. Save the Ekos INDI log and run the following on the affected system. The last command requires systemd to have recorded a core dump.
 

@@ -2,6 +2,16 @@
 
 ## v0.2.0 INDI development
 
+### INDI connection diagnostics
+
+The user verified native standalone A7 IV discovery, connection, shutter adjustment and 1024 × 680 live view. Native INDI connection failed. The supplied server screenshots show property queries and the earlier CCD driver's startup snoops. They contain no connection write or Sony callback result. The precise point of failure on that host remains unknown.
+
+Both programs use the same SonyCamera worker, SDK initialization, USB discovery, exclusive lease and generation-checked callbacks. The standalone starts discovery at launch and the user selects a camera. INDI starts discovery on CONNECT and requires one supported USB camera. The headless driver now constructs its timers and watcher after QCoreApplication, dispatches queued signals from INDI's timer and records [connection checkpoints](docs/INDI.md#driver-checks). A separate 25-second initial connection deadline covers calls that block the worker's own timeout.
+
+- Astroberry 3.2 filesystem under WSL2, Qt 6.8.2 and INDI 2.2.1. Non-root `indi_setprop` through `indiserver -vv -r 0` and the installed Ekos profile both reached Sony Init and EnumCameraObjects successfully. No USB bus was available. The production driver reported zero cameras, Alert and CONNECT=Off. Native Sony Connect and physical callbacks remain unverified.
+- The same CLI with the test-only SDK reached Busy, delayed OnConnected, Ok, RGGB readback, disconnect and Idle. Focused CTest `indi_transport` passed in 3.08 seconds including lease rejection, retry and diagnostic ordering. No unrelated simulator runs.
+- Offline APT upgrade changed only AstroSony. Relocations and package dependencies passed. The installed driver matched the tested binary and the standalone SHA-256 remained unchanged.
+
 ### Astroberry driver crash investigation
 
 The prior driver built for INDI 2.2.1 started under KStars 3.8.2 in an extracted Astroberry 3.2 system under WSL2. With the repository's 2.2.5 driver library, GDB reproduced a SIGSEGV in the production executable after a single `getProperties` request and EOF. The backtrace ran through `eventLoop`, `exit`, AstroSony's driver cleanup and `INDI::CCD::~CCD()`. A connected fake SDK run also published `CCD_TEMPERATURE` in place of `CCD_CFA`. Both runtimes use `libindidriver.so.2`, but their amd64 headers give `sizeof(INDI::CCD)` of 1552 and 1584 bytes respectively. New temperature fields move the inherited Bayer vector. The native 2.2.1 launch failure has not been reproduced here.
