@@ -1,5 +1,6 @@
 #include <indiccd.h>
 #include <indidriver.h>
+#include <indiversion.h>
 
 #include "core/sonycamera.h"
 #include "fits.h"
@@ -104,11 +105,11 @@ public:
     {
         if (online) {
             exposure.s = abortVector.s = images.s = IPS_IDLE;
-            defineProperty(&images);
-            defineProperty(&transfer);
-            defineProperty(&frameType);
-            defineProperty(&abortVector);
-            defineProperty(&exposure);
+            publish(images);
+            publish(transfer);
+            publish(frameType);
+            publish(abortVector);
+            publish(exposure);
         } else {
             for (auto name : {"CCD_EXPOSURE","CCD_ABORT_EXPOSURE","CCD1","CCD_TRANSFER_FORMAT","CCD_FRAME_TYPE"})
                 deleteProperty(name);
@@ -215,6 +216,15 @@ private:
     Menu iso, format;
 
     void message(const QString &text) { IDMessage(getDeviceName(), "%s", qPrintable(text)); }
+
+    // Both ABIs support non-owning property views. INDI 2 deprecates the
+    // pointer overloads of defineProperty.
+    template<typename Vector>
+    void publish(Vector &vector)
+    {
+        INDI::Property property(&vector);
+        defineProperty(property);
+    }
 
     void wireCamera()
     {
@@ -372,13 +382,19 @@ private:
             IUUpdateMinMax(&window);
             if (!raw) deleteProperty("CCD_CFA");
         } else {
-            defineProperty(&chip);
-            defineProperty(&window);
+            publish(chip);
+            publish(window);
         }
         if (raw) {
+#if defined(INDI_VERSION_MAJOR) && INDI_VERSION_MAJOR >= 2
+            BayerTP[2].setText("RGGB");
+            BayerTP.setPermission(IP_RO);
+            defineProperty(BayerTP);
+#else
             IUSaveText(&BayerT[2], "RGGB");
             BayerTP.p = IP_RO;
             defineProperty(&BayerTP);
+#endif
         }
         rawGeometry = raw;
         geometry = true;
@@ -411,7 +427,7 @@ private:
         IUResetSwitch(&m.property);
         if (selected >= 0) m.switches[selected].s = ISS_ON;
         m.property.s = state;
-        if (redefine) { defineProperty(&m.property); m.defined = true; }
+        if (redefine) { publish(m.property); m.defined = true; }
         else IDSetSwitch(&m.property, nullptr);
     }
 

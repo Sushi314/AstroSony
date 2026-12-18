@@ -196,7 +196,9 @@ add_test(NAME imageviewer COMMAND test_imageviewer)
 
 if(TARGET indi_astrosony)
     find_package(Qt6 REQUIRED COMPONENTS Network)
-    find_program(INDISERVER indiserver REQUIRED)
+    if(NOT EXISTS "${_indi_usr}/bin/indiserver")
+        message(FATAL_ERROR "The INDI transport test requires the target's indi-bin package.")
+    endif()
     add_library(indi_test_camera STATIC fake_sony_sdk.cpp fake_sony_properties.cpp
         ../src/core/camerabackend.h ../src/core/sonycamera.cpp
         ../src/core/sonypropertyvalues.cpp ../src/core/sonymedia.cpp ../src/core/sonymediasession.cpp)
@@ -208,6 +210,11 @@ if(TARGET indi_astrosony)
     target_link_libraries(test_indi PRIVATE Qt6::Test Qt6::Network ${CFITSIO} ${LIBRAW})
     add_test(NAME indi_transport COMMAND test_indi)
     set_tests_properties(indi_transport PROPERTIES TIMEOUT 90)
+    if(NOT ASTROSONY_INDI_ROOT STREQUAL "/")
+        # Exercise the staged server and its libraries only in this test.
+        set_tests_properties(indi_transport PROPERTIES
+            ENVIRONMENT "PATH=${_indi_usr}/bin:$ENV{PATH};LD_LIBRARY_PATH=${_indi_libdir}")
+    endif()
     set_tests_properties(indi_transport sonycamera_fake sonyproperties_fake sonywindow_fake
                          PROPERTIES RESOURCE_LOCK sony_fake_usb)
 endif()

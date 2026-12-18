@@ -2,6 +2,14 @@
 
 ## v0.2.0 INDI development
 
+### Astroberry 3.2 amd64 package correction
+
+Recompiled the driver with [INDI 2.2.1.1 hotfix](https://github.com/indilib/indi/releases/tag/v2.2.1.1) headers reporting 2.2.1 and the actual `libindidriver.so.2.2.1` from the checksum-verified [Astroberry 3.2 image](https://astroberry.io/download/). The packaged ELF requires `libindidriver.so.2`. The focused transport test passed against the image's 2.2.1 server with the fake SDK (2.86 s).
+
+In the extracted Astroberry filesystem under WSL2, the APT simulation and offline installation each selected only AstroSony, even with 2.2.5 available in the repository. Package versions for INDI, KStars and Astroberry were identical before and after installation. `apt-get check` and relocation checks passed. A non-root client discovered the installed production driver as CCD interface 2. These checks did not operate a camera or test Ekos alignment on physical hardware.
+
+### Earlier stock Debian 13 build
+
 The Debian 13 amd64 WSL2 Release build used Qt 6.8.2, INDI 1.9.9, LibRaw 0.21.4 and CFITSIO 4.6.2. CTest passed **14/14 in 43.52 s**. The INDI test starts a real local indiserver and a test-only driver linked to the fake SDK. It checks discovery, properties, exclusive access, ISO, format, unsupported exposure rejection, host transfer from card-only settings, standard and timed BULB requests, abort, disconnect, reconnect, cleanup and FITS delivery. It never opens a physical camera.
 
 From the Release build directory run `ctest -R indi_transport --output-on-failure`. The default fixture uses a generated JPEG. For a separate read-only check set `ASTROSONY_TEST_ARW` to the absolute path of a full-size 1/8 s ILCE-7M4 ARW and run the same test. A previously captured file passed the latter check. Every active pixel read back from the received FITS matched LibRaw. This is file replay through the fake SDK.

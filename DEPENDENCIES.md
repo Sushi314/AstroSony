@@ -8,7 +8,7 @@ Install Qt 6 for MSVC 2022 x64 from a distribution and under a license appropria
 
 The Sony SDK 2.02.00 Windows and Linux x86-64 distributions contain `SimpleCli.zip` with sample source, headers and platform-specific SDK libraries. The Linux build accepts the SDK distribution directory, extracts its sample archive into the build directory, and uses its supplied third-party notices when preparing the Debian package. SDK files and runtime copies stay outside Git. For this development build the Linux runtime, sources and notices were recovered from the approved local v0.1.0 Debian package and used with matching 2.02.00 cross-platform headers.
 
-The Linux SDK build also requires Debian's libindi-dev, indi-bin, libraw-dev and libcfitsio-dev. See [DEBIAN13](DEBIAN13.md) and [licensing](LICENSES.md). These dependencies are confined to Linux INDI development and testing.
+Linux driver development requires libraw-dev, libcfitsio-dev and matching INDI headers, runtime and server. The default Astroberry 3.2 target uses INDI 2.2.1 from libindi1 and indi-bin. The separately selected stock Debian 13 target uses INDI 1.9.9 from libindidriver1 and indi-bin. See [DEBIAN13](DEBIAN13.md) for staging and [licensing](LICENSES.md) for redistribution considerations.
 
 The RemoteCli README specifies Visual Studio 2022 or later, v143, Windows SDK 10.0 or later, CMake 3.21.7 or later, and Visual C++ 2015–2022 x64 Redistributable 14.44 or later. Windows SDK 10.0.22621.0 is installed locally; the redistributable version has not been verified. These are the sample package's requirements, not proof of tested AstroSony compatibility. Sony's environment instructions say a Windows USB device driver is required; its installation has not been verified.
 

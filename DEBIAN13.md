@@ -4,10 +4,10 @@ The owner reports successful native Astroberry testing of v0.1.0. The v0.2.0 dev
 
 ## Install AstroSony
 
-Copy the versioned AstroSony `.deb` to the target Debian 13 amd64 computer and install it with APT, replacing the example filename with the downloaded package name:
+On Astroberry OS 3.2 amd64 with INDI 2.2.1, use the package ending in `.astroberry_amd64.deb`. It links to the installed `libindi1` runtime. The separate stock Debian build uses an incompatible INDI ABI. Never accept a plan to remove or replace Astroberry's INDI packages. Substitute the actual filename below.
 
 ```sh
-sudo apt install ./astrosony_VERSION_amd64.deb
+sudo apt install ./astrosony_VERSION.astroberry_amd64.deb
 ```
 
 The package contains the Sony SDK runtime and required transport libraries, their applicable notices, the desktop launcher, icon and a scoped USB rule. APT installs the declared system dependencies. No separate SDK installation, environment variables, development tools or root application session are needed. Start AstroSony from the desktop application menu. Install a newer version using the same command with its new filename; preferences, destinations and photographs are not part of the package. To uninstall, run `sudo apt remove astrosony`.
@@ -28,12 +28,18 @@ The following setup is for **building AstroSony**, not for installing a `.deb`. 
 
 ```sh
 sudo apt update
-sudo apt install build-essential cmake ninja-build git qt6-base-dev qt6-base-dev-tools libgl-dev libusb-1.0-0 usbutils unzip libindi-dev indi-bin libraw-dev libcfitsio-dev
+sudo apt install build-essential cmake ninja-build git qt6-base-dev qt6-base-dev-tools libgl-dev libusb-1.0-0 usbutils unzip libraw-dev libcfitsio-dev
 ```
 
 Debian's [qt6-base-dev package](https://packages.debian.org/trixie/qt6-base-dev) is based on Qt 6.8.2. Sony's Linux SDK is separately licensed; obtain its Linux x86-64 package from [Sony's Camera Remote SDK page](https://support.d-imaging.sony.co.jp/app/sdk/en/index.html) under Sony's terms and retain the supplied license information. Keep the SDK distribution directory, including `SimpleCli.zip` and `SourceCodeOfOpenSourceSoftware`, outside the Git repository. The build script extracts the sample archive automatically into its build directory. Do not use the Windows SDK DLLs on Linux or commit proprietary SDK files.
 
 ## Build and test
+
+The default Linux SDK target is `Astroberry`. It requires the 2.2.1 development headers, `libindidriver.so.2` from Astroberry's `libindi1`, and the matching `indi-bin` for tests. The [live Astroberry repository](https://astroberry.io/install/) has moved beyond 2.2.1. Avoid installing a mismatched development package on the observing computer.
+
+Use a separate build environment with matching packages, or supply `-DASTROSONY_INDI_ROOT=/path/to/staged-root` at CMake configure time. A staged root contains `usr/include/libindi`, the matching `usr/lib/x86_64-linux-gnu/libindi*.so*`, `usr/bin/indiserver` and the target's `var/lib/dpkg` ownership records. The [Astroberry 3.2 image](https://astroberry.io/astroberry-os-3-2/) provides the runtime. Its [upstream hotfix](https://github.com/indilib/indi/releases/tag/v2.2.1.1) still reports version 2.2.1. Configure those sources with `CMAKE_INSTALL_PREFIX=/usr` and stage the CMake `Devel` install component under `DESTDIR` when matching packaged headers are unavailable. Use `-DASTROSONY_INDI_TARGET=Debian` only for stock Debian 13 with Debian's own `libindi-dev` and `indi-bin` 1.9.9. Keep the two build directories separate.
+
+CMake checks the header version and library SONAME, then obtains the runtime dependency from the target's package database. Neither variant bundles INDI. Before delivery, check the packaged driver's `readelf -d` output and run `apt-get -s install ./PACKAGE.deb` against the intended target. Confirm that the plan leaves all installed INDI packages unchanged.
 
 From the repository root, use an incremental Release build for routine development. Set the build directory on the native WSL filesystem to avoid building on a mounted Windows drive:
 

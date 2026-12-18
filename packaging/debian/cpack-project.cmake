@@ -6,4 +6,5 @@ execute_process(COMMAND date -u +%Y%m%d%H%M%S%N
 if(NOT _astro_date_result EQUAL 0 OR NOT _astro_build_stamp MATCHES "^[0-9]+$")
     message(FATAL_ERROR "Could not obtain a UTC build timestamp for the Debian package")
 endif()
-set(CPACK_DEBIAN_PACKAGE_VERSION "${CPACK_PACKAGE_VERSION}+${_astro_build_stamp}")
+# Keep the timestamp first so upgrades sort chronologically across builds.
+set(CPACK_DEBIAN_PACKAGE_VERSION "${CPACK_PACKAGE_VERSION}+${_astro_build_stamp}.${CPACK_ASTROSONY_INDI_TARGET}")

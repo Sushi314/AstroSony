@@ -10,10 +10,10 @@ This v0.2.0 development branch adds [AstroSony for Ekos](docs/INDI.md) to the De
 
 ## Build
 
-For Debian 13 or Astroberry amd64, replace `VERSION` with the build timestamp from the package filename and install with APT.
+For Astroberry OS 3.2 amd64 with INDI 2.2.1, use the Astroberry build. Replace `VERSION` with the build timestamp. The [stock Debian variant](DEBIAN13.md) targets a different INDI ABI.
 
 ```sh
-sudo apt install ./astrosony_0.2.0+VERSION_amd64.deb
+sudo apt install ./astrosony_0.2.0+VERSION.astroberry_amd64.deb
 ```
 
 The package bundles the permitted Sony runtime and notices; no SDK, Qt, development tools, environment variables or separate installer are required on the target. See [DEBIAN13](DEBIAN13.md) for package and USB details. Windows users can use the deployed [AstroSony executable](build/Release/AstroSony.exe) or the project launcher after installing the Windows runtime prerequisites.
