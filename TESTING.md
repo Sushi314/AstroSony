@@ -2,6 +2,16 @@
 
 ## v0.2.0 INDI development
 
+### Astroberry driver crash investigation
+
+The prior driver built for INDI 2.2.1 started under KStars 3.8.2 in an extracted Astroberry 3.2 system under WSL2. With the repository's 2.2.5 driver library, GDB reproduced a SIGSEGV in the production executable after a single `getProperties` request and EOF. The backtrace ran through `eventLoop`, `exit`, AstroSony's driver cleanup and `INDI::CCD::~CCD()`. A connected fake SDK run also published `CCD_TEMPERATURE` in place of `CCD_CFA`. Both runtimes use `libindidriver.so.2`, but their amd64 headers give `sizeof(INDI::CCD)` of 1552 and 1584 bytes respectively. New temperature fields move the inherited Bayer vector. The native 2.2.1 launch failure has not been reproduced here.
+
+The driver now publishes its own CCD properties through `INDI::DefaultDevice` (24 bytes with both header sets). The existing INDI event loop pumps Qt callbacks on the driver thread. SDK work remains on the camera worker. No changes were needed in the standalone executable, which compared byte-for-byte identical to the previous package.
+
+- GDB showed normal EOF termination on both runtimes. The focused INDI test passed against both servers, including the new child-process EOF check, RAW Bayer registration, camera exclusion, FITS delivery, abort and reconnect. These connected tests used the fake SDK.
+- Before packaging, the production driver ran as an unprivileged user under each `indiserver` with restarts disabled. Loader traces showed the bundled Sony core, USB and IP adapters and private libusb. The camera search returned a no-camera alert and the driver stayed responsive.
+- APT upgraded only AstroSony in the extracted system. Dependency and relocation checks passed. KStars 3.8.2 launched the installed driver from a disposable local Ekos profile with INDI 2.2.1. A separate Ekos run with the 2.2.5 libraries and fake SDK reported the device online with RGGB and zero offsets. No physical USB camera was available. The reported native crash still needs an A7 IV retest or a native traceback.
+
 ### Astroberry 3.2 amd64 package correction
 
 Recompiled the driver with [INDI 2.2.1.1 hotfix](https://github.com/indilib/indi/releases/tag/v2.2.1.1) headers reporting 2.2.1 and the actual `libindidriver.so.2.2.1` from the checksum-verified [Astroberry 3.2 image](https://astroberry.io/download/). The packaged ELF requires `libindidriver.so.2`. The focused transport test passed against the image's 2.2.1 server with the fake SDK (2.86 s).

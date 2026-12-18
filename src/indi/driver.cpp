@@ -1,6 +1,7 @@
-#include <indiccd.h>
+#include <defaultdevice.h>
+#include <indidevapi.h>
 #include <indidriver.h>
-#include <indiversion.h>
+#include <indipropertytext.h>
 
 #include "core/sonycamera.h"
 #include "fits.h"
@@ -56,7 +57,10 @@ double duration(const QString &shutter)
 class Driver;
 extern std::unique_ptr<Driver> driver;
 
-class Driver final : public INDI::CCD {
+// We implement the CCD wire properties and exposure lifecycle directly.
+// Astroberry's 2.2.1 and 2.2.5 share a SONAME but have incompatible CCD
+// layouts. Keep all camera vectors here, including the Bayer descriptor.
+class Driver final : public INDI::DefaultDevice {
 public:
     const char *getDefaultName() override { return "AstroSony"; }
 
@@ -72,11 +76,14 @@ public:
         IEAddTimer(20, pump, nullptr);
         setVersion(0, 2);
         setDriverInterface(CCD_INTERFACE);
-        CCD::initProperties();
-        SetCCDCapability(CCD_CAN_ABORT | CCD_HAS_BAYER);
+        if (!DefaultDevice::initProperties()) return false;
         camera = std::make_unique<SonyCamera>();
         wireCamera();
         const char *dev = getDeviceName();
+        bayer[0].fill("CFA_OFFSET_X", "X Offset", "0");
+        bayer[1].fill("CFA_OFFSET_Y", "Y Offset", "0");
+        bayer[2].fill("CFA_TYPE", "Filter", "RGGB");
+        bayer.fill(dev, "CCD_CFA", "Bayer Info", "Image Info", IP_RO, 60, IPS_OK);
         IUFillNumber(&seconds, "CCD_EXPOSURE_VALUE", "Duration (s)", "%.6f", 0.000125, 86400, 0, 1);
         IUFillNumberVector(&exposure, &seconds, 1, dev, "CCD_EXPOSURE", "Expose", "Main Control", IP_RW, 0, IPS_IDLE);
         IUFillSwitch(&abortButton, "ABORT", "Abort", ISS_OFF);
@@ -213,6 +220,7 @@ private:
     ISwitchVectorProperty abortVector{}, transfer{}, frameType{};
     IBLOB blob{};
     IBLOBVectorProperty images{};
+    INDI::PropertyText bayer{3};
     Menu iso, format;
 
     void message(const QString &text) { IDMessage(getDeviceName(), "%s", qPrintable(text)); }
@@ -385,17 +393,7 @@ private:
             publish(chip);
             publish(window);
         }
-        if (raw) {
-#if defined(INDI_VERSION_MAJOR) && INDI_VERSION_MAJOR >= 2
-            BayerTP[2].setText("RGGB");
-            BayerTP.setPermission(IP_RO);
-            defineProperty(BayerTP);
-#else
-            IUSaveText(&BayerT[2], "RGGB");
-            BayerTP.p = IP_RO;
-            defineProperty(&BayerTP);
-#endif
-        }
+        if (raw) defineProperty(bayer);
         rawGeometry = raw;
         geometry = true;
     }
@@ -457,7 +455,7 @@ private:
         if (stage == Preparing || stage == WaitingForSettings) finish(IPS_ALERT, reason);
     }
 
-    bool StartExposure(float value) override
+    bool StartExposure(float value)
     {
         if (!std::isfinite(value) || value < float(seconds.min) || value > float(seconds.max) ||
             decoding.isRunning()) {
@@ -533,7 +531,7 @@ private:
         }
     }
 
-    bool AbortExposure() override
+    bool AbortExposure()
     {
         if (stage == Capturing) {
             stage = Cancelling;

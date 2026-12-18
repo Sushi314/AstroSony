@@ -22,3 +22,13 @@ The Debian 13 amd64 development package includes the independent `indi_astrosony
 ## Driver checks
 
 With Ekos stopped, `indiserver -v indi_astrosony` starts a diagnostic server. In another terminal run `indi_getprop 'AstroSony.DRIVER_INFO.*'` to check discovery without connecting the camera. Stop that server before starting Ekos. Registration lives in `/usr/share/indi/indi_astrosony.xml`. If the device is absent, check the profile is local, USB permissions and competing camera applications. See [Debian setup](../DEBIAN13.md).
+
+If Ekos reports a driver crash, record whether it happened before Connect, during connection or at shutdown. Save the Ekos INDI log and run the following on the affected system. The last command requires systemd to have recorded a core dump.
+
+```sh
+dpkg-query -W astrosony libindi1 indi-bin kstars-bleeding
+ldd -r /usr/lib/astrosony/indi_astrosony
+coredumpctl info /usr/lib/astrosony/indi_astrosony
+```
+
+If a dump and GDB are available, run `coredumpctl debug /usr/lib/astrosony/indi_astrosony`, then `thread apply all bt` at the GDB prompt. Share the stack trace and package versions after removing personal paths. Keep the core file private.

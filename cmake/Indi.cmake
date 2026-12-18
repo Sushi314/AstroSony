@@ -21,7 +21,7 @@ set(_indi_headers "${_indi_usr}/include/libindi")
 set(_indi_libdir "${_indi_usr}/lib/${CMAKE_LIBRARY_ARCHITECTURE}")
 set(_indi_soname "libindidriver.so.${_indi_abi}")
 set(_indi_library "${_indi_libdir}/${_indi_soname}")
-if(NOT EXISTS "${_indi_headers}/indiccd.h" OR NOT EXISTS "${_indi_headers}/indiversion.h"
+if(NOT EXISTS "${_indi_headers}/defaultdevice.h" OR NOT EXISTS "${_indi_headers}/indiversion.h"
    OR NOT EXISTS "${_indi_library}")
     message(FATAL_ERROR "${ASTROSONY_INDI_TARGET} needs INDI ${_indi_version} headers and ${_indi_soname} in ASTROSONY_INDI_ROOT. See DEBIAN13.md.")
 endif()

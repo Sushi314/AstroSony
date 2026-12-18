@@ -113,6 +113,27 @@ class IndiTest final : public QObject {
     }
 
 private slots:
+    void driverEof()
+    {
+        // indiserver can close stdin without an explicit DISCONNECT. Check
+        // the driver process itself so a crash in teardown cannot be hidden
+        // by the server exiting or restarting it.
+        QVERIFY(data.isValid());
+        QProcess child;
+        auto env = QProcessEnvironment::systemEnvironment();
+        env.insert("HOME", data.path());
+        env.insert("INDIDEV", "AstroSony");
+        child.setProcessEnvironment(env);
+        child.start(QCoreApplication::applicationDirPath() + "/indi_test_driver");
+        QVERIFY(child.waitForStarted());
+        child.write("<getProperties version='1.7'/>\n");
+        child.closeWriteChannel();
+        QVERIFY(child.waitForFinished(5000));
+        QVERIFY(child.readAllStandardOutput().contains("DRIVER_INFO"));
+        // INDI can return a nonzero exit code for EOF.
+        QCOMPARE(child.exitStatus(), QProcess::NormalExit);
+    }
+
     void transport()
     {
         QVERIFY(data.isValid());
