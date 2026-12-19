@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QPromise>
 #include <QString>
 
 namespace AstroSony::Indi {
@@ -25,6 +26,6 @@ struct Image {
     QString error;
 };
 
-Image encode(const Exposure &exposure);
+void encode(QPromise<Image> &job, const Exposure &exposure);
 
 } // namespace AstroSony::Indi

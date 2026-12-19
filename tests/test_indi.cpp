@@ -1,4 +1,5 @@
 #include <QProcess>
+#include <QCryptographicHash>
 #include <QDirIterator>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -200,7 +201,23 @@ private slots:
         checkImage(next("setBLOBVector", "CCD1", "Ok"), path);
         QVERIFY(!next("setNumberVector", "CCD_EXPOSURE", "Ok").isEmpty());
         QDirIterator originals(data.path(), {"*.ARW","*.JPG"}, QDir::Files, QDirIterator::Subdirectories);
+        QVERIFY(originals.hasNext());
+        const auto original = originals.next();
         QVERIFY(!originals.hasNext());
+        QVERIFY(QFileInfo(original).size() > 0);
+        const auto captureLog = trace.readAll();
+        for (const auto *step : {"INDI SetSaveInfo", "INDI transfer verification read", "decoded,",
+                                 "FITS generated", "IDSetBLOB returned", "CCD_EXPOSURE Ok",
+                                 "Automatic cleanup skipped"})
+            QVERIFY2(captureLog.contains(step), captureLog.constData());
+        QVERIFY(captureLog.contains(original.toUtf8()));
+        if (!path.isEmpty()) {
+            QFile src(QString::fromUtf8(path)), retained(original);
+            QCryptographicHash before(QCryptographicHash::Sha256), after(QCryptographicHash::Sha256);
+            QVERIFY(src.open(QIODevice::ReadOnly) && before.addData(&src));
+            QVERIFY(retained.open(QIODevice::ReadOnly) && after.addData(&retained));
+            QCOMPARE(before.result(), after.result());
+        }
         if (path.isEmpty()) {
             expose("1");
             QVERIFY(!next("setNumberVector", "CCD_EXPOSURE", "Busy").isEmpty());

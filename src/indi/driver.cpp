@@ -20,6 +20,7 @@
 #include <cstdio>
 #include <cmath>
 #include <cstring>
+#include <exception>
 #include <memory>
 
 namespace AstroSony::Indi {
@@ -425,9 +426,14 @@ private:
             if (seconds.value == 0) qt->progress.stop();
         });
         QObject::connect(c, &SonyCamera::verifiedTransfer, c, [this](const QString &path) {
-            if (stage == Capturing) frame.path = path;
+            if (stage == Capturing) {
+                frame.path = path;
+                qt->trace("Verified original handed to INDI: " + path);
+            } else qt->trace("Late transfer retained without submission: " + path);
         });
         QObject::connect(c, &SonyCamera::captureOutcome, c, [this](bool success) {
+            qt->trace(QString("Camera transfer outcome=%1, shutter timestamp=%2, file=%3")
+                .arg(success).arg(frame.startUtcMs).arg(frame.path));
             if (stage == Cancelling) { finish(IPS_IDLE, "Cancelled. Camera result may be unknown."); return; }
             if (stage != Capturing) return;
             if (!success || frame.path.isEmpty() || !frame.startUtcMs) {
@@ -436,28 +442,53 @@ private:
             }
             qt->progress.stop();
             stage = Encoding;
+            seconds.value = 0;
+            IDSetNumber(&exposure, "%s", "Transfer verified. Preparing FITS.");
+            qt->trace(QString("Starting asynchronous %1 decode of %2")
+                .arg(frame.raw ? "LibRaw ARW" : "JPEG", frame.path));
             qt->decoding.setFuture(QtConcurrent::run(encode, frame));
         });
+        QObject::connect(&qt->decoding, &QFutureWatcher<Image>::progressTextChanged, c,
+                         [this](const QString &text) { if (!text.isEmpty()) qt->trace(text); });
         QObject::connect(&qt->decoding, &QFutureWatcher<Image>::finished, c, [this] {
-            if (stage != Encoding) return;
-            auto result = qt->decoding.future().takeResult();
-            if (!result.error.isEmpty()) {
-                finish(IPS_ALERT, result.error + " Original retained at " + frame.path);
+            if (stage != Encoding) {
+                qt->trace("Decode finished after cancellation or disconnect. Skipping BLOB, original retained.");
                 return;
             }
+            Image result;
+            try {
+                result = qt->decoding.future().takeResult();
+            } catch (const std::exception &error) {
+                result.error = "Image processing exception: " + QString::fromUtf8(error.what());
+            } catch (...) {
+                result.error = "Unexpected image processing exception.";
+            }
+            if (!result.error.isEmpty()) {
+                finish(IPS_ALERT, result.error);
+                return;
+            }
+            if (!result.fits.startsWith("SIMPLE  =") || result.fits.size() % 2880 != 0) {
+                finish(IPS_ALERT, "Invalid FITS header or incomplete block. Skipping BLOB.");
+                return;
+            }
+            qt->trace(QString("FITS generated in memory (%1 bytes). Submitting CCD1 .fits BLOB to indiserver.")
+                      .arg(result.fits.size()));
+            // As in INDI CCD::ExposureComplete, push the image first and
+            // complete CCD_EXPOSURE only after the synchronous BLOB write.
             blob.blob = result.fits.data();
             blob.bloblen = blob.size = int(result.fits.size());
             images.s = IPS_OK;
             IDSetBLOB(&images, nullptr);
             blob.blob = nullptr;
             blob.bloblen = blob.size = 0;
-            if (std::ferror(stdout)) {
-                finish(IPS_ALERT, "INDI output failed. Temporary original retained.");
+            if (std::fflush(stdout) != 0 || std::ferror(stdout)) {
+                finish(IPS_ALERT, "INDI output failed during CCD1 submission.");
                 return;
             }
-            if (!QFile::remove(frame.path)) message("Temporary transfer retained at " + frame.path);
-            else QDir().rmdir(QFileInfo(frame.path).absolutePath());
-            finish(IPS_OK, "FITS sent to INDI.");
+            // IDSetBLOB returns void. Even a server ping reply does not prove
+            // any client subscribed, decoded the FITS or saved a photograph.
+            qt->trace("IDSetBLOB returned. Ekos receipt and disk save are unconfirmed.");
+            finish(IPS_OK, "CCD1 FITS submitted to INDI. Verify receipt in Ekos.");
         });
     }
 
@@ -663,6 +694,11 @@ private:
 
     void finish(IPState state, const QString &note)
     {
+        qt->trace(QString("CCD_EXPOSURE %1. %2").arg(pstateStr(state), note));
+        if (!frame.path.isEmpty()) {
+            qt->trace("Automatic cleanup skipped. Recovery original: " + frame.path);
+            frame.path.clear();
+        }
         qt->progress.stop();
         started.invalidate();
         stage = Idle;

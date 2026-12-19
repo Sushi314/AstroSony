@@ -162,8 +162,10 @@ void SonyMediaSession::capture(SCRSDK::CrDeviceHandle handle, const QString &dir
     }
     // Keep even an empty capture directory on failure: a transfer may still be
     // in flight or the SDK may deliver a delayed callback.
+    if (handOff_) emit diagnosticMessage(tr("INDI SetSaveInfo automatic naming, private transfer directory: %1").arg(captureDirectory));
     const auto save = SonyMedia::setSaveDirectory(handle, captureDirectory);
     if (!save.ok()) { reportError(save); emit captureOutcome(false); return; }
+    if (handOff_) emit diagnosticMessage(tr("Sony SetSaveInfo succeeded. Ekos controls permanent FITS naming."));
     transferDirectories_.append(captureDirectory);
     const QDate exposureDate = dateProvider_();
     if (!exposureDate.isValid()) {
@@ -643,12 +645,16 @@ void SonyMediaSession::transferCompleted(const QString &filename, CrInt32u type)
         return;
     }
     emit diagnosticMessage(tr("SDK-provided transfer filename: %1").arg(QFileInfo(path).fileName()));
+    if (handOff_) emit diagnosticMessage(tr("SDK download located at %1 (%2 bytes).").arg(path).arg(QFileInfo(path).size()));
     const QString suffix = normalizedExtension(QFileInfo(path).suffix());
     if (capturePending_ && QFileInfo(path).absolutePath() == pendingDirectory_
         && expectedExtensions_.contains(suffix)) {
         if (bulbCapture_) emit diagnosticMessage(tr("BULB transfer callback received: %1.").arg(QFileInfo(path).fileName()));
         receivedExtensions_.insert(suffix);
         receivedFiles_.insert(suffix, path);
+        if (handOff_ && cardRequired_ && (!cardCaptured_ || !cardReady_))
+            emit diagnosticMessage(tr("Download pending camera recording confirmation (captured=%1, ready=%2).")
+                                   .arg(cardCaptured_).arg(cardReady_));
         finishIfTransfersComplete();
         return;
     }
@@ -675,18 +681,28 @@ void SonyMediaSession::finishIfTransfersComplete()
         for (const auto &path : receivedFiles_) {
             const QFileInfo file(path);
             if (!file.isFile() || file.isSymLink() || file.size() <= 0 || file.absolutePath() != pendingDirectory_) {
+                if (handOff_) emit diagnosticMessage(tr("Rejected missing, empty or unexpected transfer: %1").arg(path));
                 hostSaved = false;
                 break;
             }
             QFile transfer(path);
             qint64 bytesRead = 0;
-            if (!transfer.open(QIODevice::ReadOnly)) { hostSaved = false; break; }
+            if (!transfer.open(QIODevice::ReadOnly)) {
+                if (handOff_) emit diagnosticMessage(tr("Cannot open %1: %2").arg(path, transfer.errorString()));
+                hostSaved = false;
+                break;
+            }
             while (bytesRead < file.size()) {
                 const QByteArray bytes = transfer.read(qMin(qint64(1024 * 1024), file.size() - bytesRead));
                 if (bytes.isEmpty()) { hostSaved = false; break; }
                 bytesRead += bytes.size();
             }
             if (transfer.error() != QFileDevice::NoError || bytesRead != file.size() || transfer.size() != file.size()) hostSaved = false;
+            if (handOff_) {
+                emit diagnosticMessage(tr("INDI transfer verification read %1/%2 bytes from %3. %4")
+                    .arg(bytesRead).arg(file.size()).arg(path, hostSaved ? tr("Complete.") :
+                         transfer.error() == QFileDevice::NoError ? tr("Short read or size changed.") : transfer.errorString()));
+            }
             if (!hostSaved) break;
         }
         // A client owns exactly the verified file, never an arbitrary SDK

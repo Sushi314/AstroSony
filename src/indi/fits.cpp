@@ -11,7 +11,7 @@
 
 namespace AstroSony::Indi {
 
-Image encode(const Exposure &exposure)
+static Image buildFits(QPromise<Image> &job, const Exposure &exposure)
 {
     const bool raw = exposure.raw;
     const int w = raw ? rawWidth : jpegWidth;
@@ -25,16 +25,19 @@ Image encode(const Exposure &exposure)
     if (raw) {
         decoder = std::make_unique<LibRaw>();
         int rc = decoder->open_file(path.constData());
-        if (rc == LIBRAW_SUCCESS) rc = decoder->unpack();
         if (rc != LIBRAW_SUCCESS)
-            return {{}, QStringLiteral("ARW decode failed. %1").arg(QString::fromLatin1(libraw_strerror(rc)))};
+            return {{}, QStringLiteral("LibRaw open failed (%1). %2").arg(rc).arg(QString::fromLatin1(libraw_strerror(rc)))};
+        rc = decoder->unpack();
+        if (rc != LIBRAW_SUCCESS)
+            return {{}, QStringLiteral("LibRaw unpack failed (%1). %2").arg(rc).arg(QString::fromLatin1(libraw_strerror(rc)))};
         const auto &data = decoder->imgdata;
         const auto &s = data.sizes;
         if (QByteArray(data.idata.model) != "ILCE-7M4" || !data.rawdata.raw_image ||
             s.width != w || s.height != h || s.left_margin + w > s.raw_width ||
             s.top_margin + h > s.raw_height || s.raw_pitch < s.raw_width * sizeof(ushort) ||
             s.raw_pitch % sizeof(ushort) || !data.idata.filters || data.idata.filters == 9)
-            return {{}, "Unexpected sensor geometry. Use full-frame ILCE-7M4 RAW, full size."};
+            return {{}, QString("Unexpected RAW geometry for %1, stored %2x%3, active %4x%5. Use full-size ILCE-7M4 RAW.")
+                .arg(QString::fromLatin1(data.idata.model)).arg(s.raw_width).arg(s.raw_height).arg(s.width).arg(s.height)};
         QByteArray pattern;
         for (int y = 0; y < 2; ++y)
             for (int x = 0; x < 2; ++x)
@@ -49,9 +52,11 @@ Image encode(const Exposure &exposure)
         QImageReader reader(exposure.path, "jpeg");
         if (reader.size() != QSize(w, h)) return {{}, "Use full-frame, 3:2, L JPEG on the ILCE-7M4."};
         jpeg = reader.read().convertToFormat(QImage::Format_RGB888);
-        if (jpeg.isNull()) return {{}, "JPEG decode failed."};
+        if (jpeg.isNull()) return {{}, "JPEG decode failed. " + reader.errorString()};
     }
 
+    job.setProgressValueAndText(1, QString("%1 decoded, %2x%3. Starting CFITSIO encoding (%4 s, ISO %5).")
+        .arg(raw ? "LibRaw RGGB" : "JPEG RGB").arg(w).arg(h).arg(seconds).arg(iso));
     // One FITS header block and a block-aligned payload. CFITSIO applies the
     // standard unsigned offset. Never demosaic, stretch or subtract black.
     constexpr qsizetype block = 2880;
@@ -101,9 +106,15 @@ Image encode(const Exposure &exposure)
     if (status) {
         char reason[FLEN_STATUS];
         fits_get_errstatus(status, reason);
-        return {{}, QStringLiteral("FITS encoding failed. %1").arg(QString::fromLatin1(reason))};
+        return {{}, QStringLiteral("FITS encoding failed (%1). %2").arg(status).arg(QString::fromLatin1(reason))};
     }
     return {std::move(bytes), {}};
+}
+
+void encode(QPromise<Image> &job, const Exposure &exposure)
+{
+    job.setProgressRange(0, 2);
+    job.addResult(buildFits(job, exposure));
 }
 
 } // namespace AstroSony::Indi

@@ -2,6 +2,12 @@
 
 ## v0.2.0 INDI development
 
+### Acquisition and FITS delivery
+
+The owner confirmed physical A7 IV connection, shutter release and a Sony download callback on Astroberry. The previous driver stopped logging at the SDK filename even after a successful BLOB submission. It deleted the staged original on return from `IDSetBLOB`. INDI cannot confirm that the client saved a file. The driver now retains the original, logs the path and reports submission separately from client receipt.
+
+In the extracted Astroberry system, KStars 3.8.2 received a direct exposure from the previous driver without a permanent save job. With the updated driver, a two-frame Ekos Capture job reported both images received and saved two numbered 65,900,160-byte FITS files. Both passed `fitsverify`. Both retained originals matched the SHA-256 of the archived A7 IV ARW. The transport test also compared every active RGGB sample with LibRaw. A truncated input produced an INDI Alert, was retained unchanged and caused no BLOB submission. These tests used file replay via the fake SDK. Physical Ekos image receipt remains unverified.
+
 ### USB discovery crash on Astroberry
 
 The native trace for driver `ab22f984a8e0` ended with `libusb_unref_device` destroying device 6.1 followed by driver EOF. A virtual USB root hub at 6.1 reproduced that sequence with the production SDK. GDB caught SIGSEGV on the Sony worker during `EnumCameraObjects`. Sony's `PTPCameraBrowser::FindUSBDeviceList` called the bundled `libusb_exit` and `usbi_hotplug_exit`, which called the system `libusb_unref_device`. The empty USB bus used in earlier checks never exercised that device cleanup.
