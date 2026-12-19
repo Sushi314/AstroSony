@@ -192,26 +192,41 @@ private slots:
         select("CCD_ISO", "1600");
         QVERIFY(!next("setSwitchVector", "CCD_ISO", "Ok").isEmpty());
         const auto path = qgetenv("ASTROSONY_TEST_ARW");
+        const QDir recovery(data.filePath("indi_astrosony/capture-staging"));
+        QFile prior(recovery.filePath("AstroSony-legacy/DSC00001.ARW"));
         if (path.isEmpty()) {
             select("CCD_CAPTURE_FORMAT", "JPEG");
             QVERIFY(!next("setSwitchVector", "CCD_CAPTURE_FORMAT", "Ok").isEmpty());
+        } else {
+            QVERIFY(recovery.mkpath("AstroSony-legacy"));
+            QVERIFY(prior.open(QIODevice::WriteOnly | QIODevice::NewOnly));
+            QCOMPARE(prior.write("previous"), 8);
+            prior.close();
         }
+        const auto beforeCapture = QDate::currentDate();
         expose("0.125");
         QVERIFY(!next("setNumberVector", "CCD_EXPOSURE", "Busy").isEmpty());
         checkImage(next("setBLOBVector", "CCD1", "Ok"), path);
         QVERIFY(!next("setNumberVector", "CCD_EXPOSURE", "Ok").isEmpty());
-        QDirIterator originals(data.path(), {"*.ARW","*.JPG"}, QDir::Files, QDirIterator::Subdirectories);
+        QDirIterator originals(recovery.path(), {"*_Light.ARW","*_Light.JPG"}, QDir::Files, QDirIterator::Subdirectories);
         QVERIFY(originals.hasNext());
         const auto original = originals.next();
         QVERIFY(!originals.hasNext());
         QVERIFY(QFileInfo(original).size() > 0);
+        const QFileInfo saved(original);
+        QCOMPARE(saved.fileName(), path.isEmpty() ? QString("DSC00001_Light.JPG") : QString("DSC00002_Light.ARW"));
+        QCOMPARE(saved.dir().absolutePath(), recovery.filePath(saved.dir().dirName()));
+        const auto date = QDate::fromString(saved.dir().dirName(), Qt::ISODate);
+        QVERIFY(date == beforeCapture || date == QDate::currentDate());
         const auto captureLog = trace.readAll();
-        for (const auto *step : {"INDI SetSaveInfo", "INDI transfer verification read", "decoded,",
+        for (const auto *step : {"INDI SetSaveInfo", "INDI transfer verification read", "INDI retained original:", "decoded,",
                                  "FITS generated", "IDSetBLOB returned", "CCD_EXPOSURE Ok",
                                  "Automatic cleanup skipped"})
             QVERIFY2(captureLog.contains(step), captureLog.constData());
         QVERIFY(captureLog.contains(original.toUtf8()));
         if (!path.isEmpty()) {
+            QVERIFY(prior.open(QIODevice::ReadOnly));
+            QCOMPARE(prior.readAll(), QByteArray("previous"));
             QFile src(QString::fromUtf8(path)), retained(original);
             QCryptographicHash before(QCryptographicHash::Sha256), after(QCryptographicHash::Sha256);
             QVERIFY(src.open(QIODevice::ReadOnly) && before.addData(&src));
@@ -219,10 +234,16 @@ private slots:
             QCOMPARE(before.result(), after.result());
         }
         if (path.isEmpty()) {
+            select("CCD_FRAME_TYPE", "FRAME_DARK");
+            QVERIFY(!next("setSwitchVector", "CCD_FRAME_TYPE", "Ok").isEmpty());
             expose("1");
             QVERIFY(!next("setNumberVector", "CCD_EXPOSURE", "Busy").isEmpty());
             QVERIFY(next("setBLOBVector", "CCD1", "Ok").contains(".fits"));
             QVERIFY(!next("setNumberVector", "CCD_EXPOSURE", "Ok").isEmpty());
+            QDirIterator dark(recovery.path(), {"DSC00002_Dark.JPG"}, QDir::Files, QDirIterator::Subdirectories);
+            QVERIFY(dark.hasNext());
+            QVERIFY(QFileInfo::exists(original));
+            QVERIFY(recovery.entryList({"AstroSony-*"}, QDir::Dirs).isEmpty());
         }
         select("CONNECTION", "DISCONNECT");
         QVERIFY(!next("setSwitchVector", "CONNECTION", "Idle").isEmpty());

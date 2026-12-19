@@ -184,6 +184,8 @@ inline HostCaptureName hostCaptureTargetPaths(const QStringList &sources, const 
     QDirIterator files(captureRoot, QDir::Files | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
     while (files.hasNext()) {
         files.next();
+        // INDI stages inside its recovery root. Only earlier originals count.
+        if (sources.contains(files.filePath())) continue;
         const auto fileMatch = existing.match(files.fileName());
         bool valid = false;
         const qint64 found = fileMatch.captured(1).toLongLong(&valid);

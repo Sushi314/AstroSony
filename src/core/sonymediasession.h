@@ -61,6 +61,7 @@ private:
     bool releasePressedShutter();
     void reportError(const SonyMedia::Result &result);
     bool organizeCompletedFiles();
+    QString retainClientOriginal(const QString &source);
     void finishIfTransfersComplete();
     void pollCardWriting();
     void handleReleaseFailure();

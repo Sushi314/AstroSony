@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/capturefilename.h"
 #include <QByteArray>
 #include <QPromise>
 #include <QString>
@@ -18,7 +19,7 @@ struct Exposure {
     double seconds = 0;
     int iso = 0;
     bool raw = true;
-    QString type;
+    CaptureFrameType type = CaptureFrameType::Light;
 };
 
 struct Image {

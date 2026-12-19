@@ -208,7 +208,8 @@ CrError SendCommand(CrDeviceHandle, CrInt32u command, CrCommandParam param) {
 #ifdef ASTROSONY_INDI_FIXTURE
     if (param == CrCommandParam_Up) {
         const auto arw = qgetenv("ASTROSONY_TEST_ARW");
-        auto path = saveFolder + (arw.isEmpty() ? "/DSC01234.JPG" : "/DSC01234.ARW");
+        // Sony can restart its computer-only transfer counter on each connection.
+        auto path = saveFolder + (arw.isEmpty() ? "/DSC00001.JPG" : "/DSC00001.ARW");
         if (arw.isEmpty()) {
             QImage frame(7008, 4672, QImage::Format_RGB888);
             frame.fill(Qt::white);

@@ -4,7 +4,9 @@
 
 ### Acquisition and FITS delivery
 
-The owner confirmed physical A7 IV connection, shutter release and a Sony download callback on Astroberry. The previous driver stopped logging at the SDK filename even after a successful BLOB submission. It deleted the staged original on return from `IDSetBLOB`. INDI cannot confirm that the client saved a file. The driver now retains the original, logs the path and reports submission separately from client receipt.
+The owner's Astroberry log confirms physical A7 IV connection, shutter release, transfer of a 66,928,640-byte ARW, decoding and FITS submission. That build retained the original as `DSC00001.ARW` in a per-exposure directory. INDI cannot confirm that the client saved a file.
+
+With the numbering fix, the two-frame Ekos replay returned `DSC00001.ARW` twice and retained `DSC00001_Light.ARW` and `DSC00002_Light.ARW` in one date directory. The transport regression also checks an older recovery directory with an existing `DSC00001.ARW`. A separate fake-SDK test started with a legacy `DSC01295.ARW`, archived the new `DSC01296_Bias.JPG`, restarted the driver, and obtained `DSC01297_Flat.JPG`. To check on hardware, take a Light frame, restart the driver, then take another frame. Compare the two **INDI retained original** paths in the driver log. Numbering should advance even if the temporary SDK name repeats.
 
 In the extracted Astroberry system, KStars 3.8.2 received a direct exposure from the previous driver without a permanent save job. With the updated driver, a two-frame Ekos Capture job reported both images received and saved two numbered 65,900,160-byte FITS files. Both passed `fitsverify`. Both retained originals matched the SHA-256 of the archived A7 IV ARW. The transport test also compared every active RGGB sample with LibRaw. A truncated input produced an INDI Alert, was retained unchanged and caused no BLOB submission. These tests used file replay via the fake SDK. Physical Ekos image receipt remains unverified.
 

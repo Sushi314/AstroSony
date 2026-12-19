@@ -644,7 +644,8 @@ void SonyMediaSession::transferCompleted(const QString &filename, CrInt32u type)
         emit errorOccurred(tr("The transferred file could not be located: %1").arg(path));
         return;
     }
-    emit diagnosticMessage(tr("SDK-provided transfer filename: %1").arg(QFileInfo(path).fileName()));
+    emit diagnosticMessage((handOff_ ? tr("Temporary SDK filename: %1")
+                                    : tr("SDK-provided transfer filename: %1")).arg(QFileInfo(path).fileName()));
     if (handOff_) emit diagnosticMessage(tr("SDK download located at %1 (%2 bytes).").arg(path).arg(QFileInfo(path).size()));
     const QString suffix = normalizedExtension(QFileInfo(path).suffix());
     if (capturePending_ && QFileInfo(path).absolutePath() == pendingDirectory_
@@ -709,7 +710,9 @@ void SonyMediaSession::finishIfTransfersComplete()
         // callback or the whole staging directory. Keep failed transfers.
         if (hostSaved && handOff_) {
             transferDirectories_.removeAll(pendingDirectory_);
-            for (const auto &path : receivedFiles_) emit verifiedTransfer(path);
+            // The INDI client requests a single RAW or JPEG. Hand the decoder
+            // the retained path, including on a later FITS or delivery failure.
+            for (const auto &path : receivedFiles_) emit verifiedTransfer(retainClientOriginal(path));
         } else if (hostSaved) {
             for (const auto &path : receivedFiles_) {
                 if (!QFile::remove(path)) { hostSaved = false; break; }
@@ -769,6 +772,30 @@ void SonyMediaSession::reportStagedFiles()
         && !QDir(pendingDirectory_).entryList(QDir::Files | QDir::NoDotAndDotDot).isEmpty()) {
         emit errorOccurred(tr("Incomplete capture files remain for recovery at %1.").arg(pendingDirectory_));
     }
+}
+
+QString SonyMediaSession::retainClientOriginal(const QString &source)
+{
+    const QString root = QFileInfo(pendingDirectory_).absolutePath();
+    const QString destination = QDir(root).filePath(pendingDate_.toString(Qt::ISODate));
+    const auto keepStaged = [&](const QString &reason) {
+        emit diagnosticMessage(tr("INDI naming failed (%1). Keeping verified original at %2.")
+                                   .arg(reason, source));
+        return source;
+    };
+    if (!QDir().mkpath(destination) || QFileInfo(destination).isSymLink())
+        return keepStaged(tr("Cannot use recovery directory %1").arg(destination));
+
+    const auto name = hostCaptureTargetPaths({source}, destination, root, hostCaptureStatePath(root),
+                                             pendingFrameType_);
+    if (!name.error.isEmpty() || name.targets.size() != 1) return keepStaged(name.error);
+    const QString target = name.targets.first();
+    QFile original(source);
+    if (!original.rename(target)) return keepStaged(original.errorString());
+    QDir().rmdir(pendingDirectory_); // Empty SDK directory only.
+    emit diagnosticMessage(tr("INDI retained original: %1 (%2).").arg(target,
+        name.stem == QFileInfo(source).completeBaseName() ? tr("SDK stem preserved") : tr("persistent host number")));
+    return target;
 }
 
 bool SonyMediaSession::organizeCompletedFiles()

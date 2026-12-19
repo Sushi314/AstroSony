@@ -21,10 +21,22 @@
 #include <cmath>
 #include <cstring>
 #include <exception>
+#include <iterator>
 #include <memory>
 
 namespace AstroSony::Indi {
 namespace {
+constexpr struct {
+    const char *key;
+    CaptureFrameType type;
+} frameOptions[] = {
+    {"FRAME_LIGHT", CaptureFrameType::Light},
+    {"FRAME_BIAS", CaptureFrameType::Bias},
+    {"FRAME_DARK", CaptureFrameType::Dark},
+    {"FRAME_FLAT", CaptureFrameType::Flat}
+};
+constexpr int frameCount = int(std::size(frameOptions));
+
 volatile std::sig_atomic_t stopping = 0;
 void stop(int) { stopping = 1; }
 
@@ -146,11 +158,12 @@ public:
         IUFillBLOBVector(&images, &blob, 1, dev, "CCD1", "Image Data", "Image Info", IP_RO, 0, IPS_IDLE);
         IUFillSwitch(&fits, "FORMAT_FITS", "FITS", ISS_ON);
         IUFillSwitchVector(&transfer, &fits, 1, dev, "CCD_TRANSFER_FORMAT", "Encode", "Image Settings", IP_RO, ISR_1OFMANY, 0, IPS_OK);
-        IUFillSwitch(&types[0], "FRAME_LIGHT", "Light", ISS_ON);
-        IUFillSwitch(&types[1], "FRAME_BIAS", "Bias", ISS_OFF);
-        IUFillSwitch(&types[2], "FRAME_DARK", "Dark", ISS_OFF);
-        IUFillSwitch(&types[3], "FRAME_FLAT", "Flat", ISS_OFF);
-        IUFillSwitchVector(&frameType, types, 4, dev, "CCD_FRAME_TYPE", "Type", "Image Settings", IP_RW, ISR_1OFMANY, 0, IPS_OK);
+        for (int i = 0; i < frameCount; ++i) {
+            const auto &option = frameOptions[i];
+            IUFillSwitch(&types[i], option.key, frameTypeSuffix(option.type).toLatin1().constData(),
+                         option.type == CaptureFrameType::Light ? ISS_ON : ISS_OFF);
+        }
+        IUFillSwitchVector(&frameType, types, frameCount, dev, "CCD_FRAME_TYPE", "Type", "Image Settings", IP_RW, ISR_1OFMANY, 0, IPS_OK);
         return true;
     }
 
@@ -278,7 +291,7 @@ private:
     Exposure frame;
     INumber seconds{}, info[6]{}, area[4]{};
     INumberVectorProperty exposure{}, chip{}, window{};
-    ISwitch abortButton{}, fits{}, types[4]{};
+    ISwitch abortButton{}, fits{}, types[frameCount]{};
     ISwitchVectorProperty abortVector{}, transfer{}, frameType{};
     IBLOB blob{};
     IBLOBVectorProperty images{};
@@ -640,7 +653,12 @@ private:
         frame = {};
         frame.seconds = value;
         frame.raw = type == "RAW";
-        frame.type = QString::fromLatin1(IUFindOnSwitch(&frameType)->label);
+        const int selected = IUFindOnSwitchIndex(&frameType);
+        if (selected < 0 || selected >= frameCount) {
+            finish(IPS_ALERT, "Select a valid CCD frame type.");
+            return false;
+        }
+        frame.type = frameOptions[selected].type;
         frame.iso = settings.value("iso").value.section(' ', 0, 0).toInt();
         stage = Preparing;
         triedDestination = triedShutter = false;
@@ -676,7 +694,7 @@ private:
         } else {
             stage = Capturing;
             camera->captureForClient(targetShutter, frame.raw ? "RAW" : "JPEG",
-                                     targetShutter == "BULB" ? int(frame.seconds) : 0);
+                                     targetShutter == "BULB" ? int(frame.seconds) : 0, frame.type);
         }
     }
 

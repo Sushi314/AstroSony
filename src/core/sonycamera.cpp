@@ -1013,11 +1013,12 @@ void SonyCamera::startLiveView() { QMetaObject::invokeMethod(worker_, &SonyWorke
 void SonyCamera::stopLiveView() { QMetaObject::invokeMethod(worker_, &SonyWorker::stopLiveView, Qt::QueuedConnection); }
 void SonyCamera::acknowledgeLiveViewFrame() { QMetaObject::invokeMethod(worker_, &SonyWorker::acknowledgeLiveViewFrame, Qt::QueuedConnection); }
 void SonyCamera::captureToDirectory(const QString &directory, int bulbSeconds, CaptureFrameType frameType) { QMetaObject::invokeMethod(worker_, [worker = worker_, directory, bulbSeconds, frameType] { worker->captureToDirectory(directory, bulbSeconds, frameType); }, Qt::QueuedConnection); }
-void SonyCamera::captureForClient(const QString &shutter, const QString &format, int bulbSeconds)
+void SonyCamera::captureForClient(const QString &shutter, const QString &format, int bulbSeconds,
+                                  CaptureFrameType frameType)
 {
-    QMetaObject::invokeMethod(worker_, [worker = worker_, shutter, format, bulbSeconds] {
+    QMetaObject::invokeMethod(worker_, [worker = worker_, shutter, format, bulbSeconds, frameType] {
         if (shutter.isEmpty()) { emit worker->captureOutcome(false); return; }
-        worker->captureToDirectory({}, bulbSeconds, CaptureFrameType::Light, shutter, format);
+        worker->captureToDirectory({}, bulbSeconds, frameType, shutter, format);
     }, Qt::QueuedConnection);
 }
 void SonyCamera::capture(int) { emit errorOccurred(QStringLiteral("Use a capture directory or a transfer client for Sony exposures.")); }

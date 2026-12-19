@@ -30,7 +30,8 @@ public:
     void captureToDirectory(const QString &directory, int bulbSeconds = 0, CaptureFrameType frameType = CaptureFrameType::Light);
     // One client-owned temporary original. Require exact readback immediately
     // before capture and never apply the standalone camera-only deletion policy.
-    void captureForClient(const QString &shutter, const QString &format, int bulbSeconds);
+    void captureForClient(const QString &shutter, const QString &format, int bulbSeconds,
+                          CaptureFrameType frameType);
     // Begin asynchronous teardown before destroying this backend. Do not close
     // the application until shutdownFinished is emitted.
     void beginShutdown();

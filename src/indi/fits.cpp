@@ -73,7 +73,7 @@ static Image buildFits(QPromise<Image> &job, const Exposure &exposure)
         fits_update_key_str(file, key, value.constData(), note, &status);
     };
     stringKey("INSTRUME", "Sony ILCE-7M4");
-    stringKey("IMAGETYP", exposure.type.toLatin1());
+    stringKey("IMAGETYP", frameTypeSuffix(exposure.type).toLatin1());
     stringKey("DATE-OBS", QDateTime::fromMSecsSinceEpoch(exposure.startUtcMs, QTimeZone::UTC)
                                .toString("yyyy-MM-dd'T'HH:mm:ss.zzz").toLatin1(), "UTC host shutter command");
     fits_update_key_dbl(file, "EXPTIME", seconds, 9, exifTime ? "Seconds from ARW" : "Requested seconds", &status);
